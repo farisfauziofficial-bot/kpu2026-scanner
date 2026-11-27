@@ -933,11 +933,12 @@ function readParameters() {
     );
 
 
-  WEB_APP_URL =
-    params.get(
-      "webApp"
-    ) ||
-    "";
+ WEB_APP_URL =
+  params.get("systemUrl") ||
+  params.get("webAppUrl") ||
+  params.get("webApp") ||
+  params.get("url") ||
+  "";
 
 
   SESSION_TOKEN =

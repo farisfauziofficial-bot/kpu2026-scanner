@@ -1,0 +1,2333 @@
+<!DOCTYPE html>
+<html lang="ms">
+
+<head>
+
+  <meta charset="UTF-8">
+
+  <meta
+    name="viewport"
+    content="width=device-width, initial-scale=1.0">
+
+  <title>
+    Scanner Check-In - KPU 2026
+  </title>
+
+
+  <!--
+    LIBRARY QR SCANNER
+
+    Kita gunakan html5-qrcode.
+    Kamera dibuka pada domain GitHub Pages,
+    bukan pada Google Apps Script.
+  -->
+
+  <script src="https://unpkg.com/html5-qrcode"></script>
+
+
+  <style>
+
+    * {
+      box-sizing: border-box;
+    }
+
+
+    html,
+    body {
+      margin: 0;
+      padding: 0;
+      min-height: 100%;
+    }
+
+
+    body {
+
+      min-height: 100vh;
+
+      font-family:
+        Arial,
+        Helvetica,
+        sans-serif;
+
+      background:
+        linear-gradient(
+          135deg,
+          #064e3b,
+          #0f766e
+        );
+
+      padding:
+        18px;
+
+    }
+
+
+    .container {
+
+      width: 100%;
+
+      max-width: 520px;
+
+      margin:
+        0 auto;
+
+    }
+
+
+    .card {
+
+      background: #ffffff;
+
+      border-radius: 24px;
+
+      padding:
+        25px 20px 28px;
+
+      box-shadow:
+        0 20px 50px
+        rgba(0, 0, 0, 0.20);
+
+    }
+
+
+    /* ==================================================
+       HEADER
+    ================================================== */
+
+    .logo {
+
+      width: 76px;
+
+      height: 76px;
+
+      margin:
+        0 auto 16px;
+
+      border-radius: 50%;
+
+      background: #ecfdf5;
+
+      display: flex;
+
+      align-items: center;
+
+      justify-content: center;
+
+      font-size: 38px;
+
+    }
+
+
+    h1 {
+
+      margin: 0;
+
+      text-align: center;
+
+      color: #064e3b;
+
+      font-size: 27px;
+
+      line-height: 1.2;
+
+    }
+
+
+    .subtitle {
+
+      margin-top: 8px;
+
+      text-align: center;
+
+      color: #6b7280;
+
+      font-size: 14px;
+
+      line-height: 1.5;
+
+    }
+
+
+    .event {
+
+      margin-top: 10px;
+
+      text-align: center;
+
+      color: #0f766e;
+
+      font-weight: 700;
+
+      font-size: 14px;
+
+      line-height: 1.5;
+
+    }
+
+
+    /* ==================================================
+       USER
+    ================================================== */
+
+    .staff-box {
+
+      margin-top: 20px;
+
+      padding: 15px;
+
+      border-radius: 14px;
+
+      background: #f8fafc;
+
+      border:
+        1px solid #e5e7eb;
+
+      text-align: center;
+
+    }
+
+
+    .staff-label {
+
+      color: #6b7280;
+
+      font-size: 13px;
+
+    }
+
+
+    .staff-name {
+
+      margin-top: 5px;
+
+      color: #111827;
+
+      font-size: 17px;
+
+      font-weight: 700;
+
+    }
+
+
+    /* ==================================================
+       STATUS
+    ================================================== */
+
+    .status {
+
+      display: none;
+
+      margin-top: 18px;
+
+      padding: 15px;
+
+      border-radius: 13px;
+
+      text-align: center;
+
+      font-size: 15px;
+
+      line-height: 1.5;
+
+    }
+
+
+    .status.info {
+
+      display: block;
+
+      background: #eff6ff;
+
+      border:
+        1px solid #bfdbfe;
+
+      color: #1e40af;
+
+    }
+
+
+    .status.success {
+
+      display: block;
+
+      background: #ecfdf5;
+
+      border:
+        1px solid #a7f3d0;
+
+      color: #065f46;
+
+    }
+
+
+    .status.error {
+
+      display: block;
+
+      background: #fef2f2;
+
+      border:
+        1px solid #fecaca;
+
+      color: #991b1b;
+
+    }
+
+
+    .status.warning {
+
+      display: block;
+
+      background: #fffbeb;
+
+      border:
+        1px solid #fde68a;
+
+      color: #92400e;
+
+    }
+
+
+    /* ==================================================
+       SCANNER
+    ================================================== */
+
+    #reader {
+
+      width: 100%;
+
+      margin-top: 20px;
+
+      border:
+        1px solid #d1d5db;
+
+      border-radius: 16px;
+
+      overflow: hidden;
+
+      background: #111827;
+
+    }
+
+
+    #reader video {
+
+      width: 100% !important;
+
+      height: auto !important;
+
+      border-radius: 15px;
+
+    }
+
+
+    #reader__scan_region {
+
+      min-height: 250px;
+
+    }
+
+
+    #reader__dashboard {
+
+      padding: 10px !important;
+
+      background: #ffffff;
+
+    }
+
+
+    #reader__dashboard_section {
+
+      padding: 5px !important;
+
+    }
+
+
+    #reader button {
+
+      border: none !important;
+
+      border-radius: 10px !important;
+
+      padding:
+        10px 15px !important;
+
+      background: #0f766e !important;
+
+      color: #ffffff !important;
+
+      font-weight: 700 !important;
+
+    }
+
+
+    #reader select {
+
+      max-width: 100% !important;
+
+      padding: 8px !important;
+
+      border-radius: 8px !important;
+
+    }
+
+
+    /* ==================================================
+       RESULT
+    ================================================== */
+
+    .result {
+
+      display: none;
+
+      margin-top: 18px;
+
+      padding: 18px;
+
+      border-radius: 15px;
+
+      background: #f8fafc;
+
+      border:
+        1px solid #e5e7eb;
+
+    }
+
+
+    .result-title {
+
+      text-align: center;
+
+      font-size: 21px;
+
+      font-weight: 700;
+
+      margin-bottom: 15px;
+
+    }
+
+
+    .result-row {
+
+      display: flex;
+
+      justify-content: space-between;
+
+      gap: 15px;
+
+      padding:
+        9px 0;
+
+      border-bottom:
+        1px solid #e5e7eb;
+
+      font-size: 14px;
+
+    }
+
+
+    .result-row:last-child {
+
+      border-bottom: none;
+
+    }
+
+
+    .result-label {
+
+      color: #6b7280;
+
+    }
+
+
+    .result-value {
+
+      color: #111827;
+
+      font-weight: 700;
+
+      text-align: right;
+
+      word-break: break-word;
+
+    }
+
+
+    /* ==================================================
+       BUTTONS
+    ================================================== */
+
+    .button {
+
+      width: 100%;
+
+      min-height: 55px;
+
+      margin-top: 15px;
+
+      border: none;
+
+      border-radius: 12px;
+
+      font-size: 16px;
+
+      font-weight: 700;
+
+      cursor: pointer;
+
+      -webkit-tap-highlight-color:
+        transparent;
+
+    }
+
+
+    .button-primary {
+
+      background: #0f766e;
+
+      color: #ffffff;
+
+    }
+
+
+    .button-primary:active {
+
+      transform:
+        scale(0.99);
+
+    }
+
+
+    .button-danger {
+
+      background: #dc2626;
+
+      color: #ffffff;
+
+    }
+
+
+    .button-secondary {
+
+      background: #e5e7eb;
+
+      color: #374151;
+
+    }
+
+
+    .button:disabled {
+
+      opacity: 0.55;
+
+      cursor: not-allowed;
+
+    }
+
+
+    /* ==================================================
+       FOOTER
+    ================================================== */
+
+    .footer {
+
+      margin-top: 20px;
+
+      text-align: center;
+
+      color: #9ca3af;
+
+      font-size: 11px;
+
+      line-height: 1.5;
+
+    }
+
+
+    /* ==================================================
+       LOADING
+    ================================================== */
+
+    .loading {
+
+      display: inline-block;
+
+      width: 16px;
+
+      height: 16px;
+
+      border:
+        2px solid
+        rgba(255,255,255,0.4);
+
+      border-top-color:
+        #ffffff;
+
+      border-radius: 50%;
+
+      animation:
+        spin 0.8s linear infinite;
+
+      vertical-align: middle;
+
+      margin-right: 7px;
+
+    }
+
+
+    @keyframes spin {
+
+      to {
+        transform: rotate(360deg);
+      }
+
+    }
+
+
+    /* ==================================================
+       MOBILE
+    ================================================== */
+
+    @media (max-width: 600px) {
+
+      body {
+
+        padding:
+          12px;
+
+      }
+
+
+      .card {
+
+        padding:
+          22px 16px 25px;
+
+        border-radius: 20px;
+
+      }
+
+
+      h1 {
+
+        font-size: 25px;
+
+      }
+
+
+      .result-row {
+
+        flex-direction: column;
+
+        gap: 3px;
+
+      }
+
+
+      .result-value {
+
+        text-align: left;
+
+      }
+
+    }
+
+  </style>
+
+</head>
+
+
+<body>
+
+
+<div class="container">
+
+  <div class="card">
+
+
+    <!-- ==================================================
+         HEADER
+    ================================================== -->
+
+    <div class="logo">
+      📱
+    </div>
+
+
+    <h1>
+      SCANNER CHECK-IN
+    </h1>
+
+
+    <div class="subtitle">
+      Sistem Check-In Peserta
+    </div>
+
+
+    <div class="event">
+      PROGRAM KHITAN PERDANA<br>
+      KASIH UKHWAH 2026
+    </div>
+
+
+    <!-- ==================================================
+         STAFF
+    ================================================== -->
+
+    <div class="staff-box">
+
+      <div class="staff-label">
+        👤 PETUGAS
+      </div>
+
+      <div
+        id="staffName"
+        class="staff-name">
+
+        Memeriksa sesi...
+
+      </div>
+
+    </div>
+
+
+    <!-- ==================================================
+         STATUS
+    ================================================== -->
+
+    <div
+      id="status"
+      class="status">
+    </div>
+
+
+    <!-- ==================================================
+         SCANNER
+    ================================================== -->
+
+    <div
+      id="reader">
+    </div>
+
+
+    <!-- ==================================================
+         RESULT
+    ================================================== -->
+
+    <div
+      id="result"
+      class="result">
+
+      <div
+        id="resultTitle"
+        class="result-title">
+      </div>
+
+
+      <div
+        id="resultContent">
+      </div>
+
+    </div>
+
+
+    <!-- ==================================================
+         BUTTONS
+    ================================================== -->
+
+    <button
+      id="scanAgainButton"
+      class="button button-primary"
+      onclick="scanAgain()"
+      style="display:none;">
+
+      📷 SCAN PESERTA SETERUSNYA
+
+    </button>
+
+
+    <button
+      id="backButton"
+      class="button button-secondary"
+      onclick="goBack()">
+
+      ← KEMBALI KE CHECK-IN
+
+    </button>
+
+
+    <!-- ==================================================
+         FOOTER
+    ================================================== -->
+
+    <div class="footer">
+
+      Scanner Kamera KPU 2026<br>
+
+      Program Khitan Perdana Kasih Ukhwah
+
+    </div>
+
+
+  </div>
+
+</div>
+
+
+<script>
+
+
+// ======================================================
+// CONFIGURATION
+// ======================================================
+
+/*
+  URL Apps Script akan dihantar oleh CheckIn.html
+  melalui parameter "webApp".
+
+  Contoh:
+
+  scanner URL:
+  https://username.github.io/kpu2026-scanner/
+  ?webApp=https://script.google.com/...
+  &token=XXXX
+
+*/
+
+
+let WEB_APP_URL =
+  "";
+
+
+let SESSION_TOKEN =
+  "";
+
+
+let STAFF_NAME =
+  "";
+
+
+let html5QrCode =
+  null;
+
+
+let scannerRunning =
+  false;
+
+
+let processing =
+  false;
+
+
+// ======================================================
+// ELEMENTS
+// ======================================================
+
+const statusBox =
+  document.getElementById(
+    "status"
+  );
+
+
+const staffNameBox =
+  document.getElementById(
+    "staffName"
+  );
+
+
+const resultBox =
+  document.getElementById(
+    "result"
+  );
+
+
+const resultTitle =
+  document.getElementById(
+    "resultTitle"
+  );
+
+
+const resultContent =
+  document.getElementById(
+    "resultContent"
+  );
+
+
+const scanAgainButton =
+  document.getElementById(
+    "scanAgainButton"
+  );
+
+
+const backButton =
+  document.getElementById(
+    "backButton"
+  );
+
+
+// ======================================================
+// STATUS
+// ======================================================
+
+function showStatus(
+  type,
+  message
+) {
+
+  statusBox.className =
+    "status " + type;
+
+  statusBox.innerHTML =
+    message;
+
+}
+
+
+// ======================================================
+// ESCAPE HTML
+// ======================================================
+
+function escapeHtml(
+  value
+) {
+
+  return String(
+    value == null
+      ? ""
+      : value
+  )
+    .replace(
+      /&/g,
+      "&amp;"
+    )
+    .replace(
+      /</g,
+      "&lt;"
+    )
+    .replace(
+      />/g,
+      "&gt;"
+    )
+    .replace(
+      /"/g,
+      "&quot;"
+    )
+    .replace(
+      /'/g,
+      "&#039;"
+    );
+
+}
+
+
+// ======================================================
+// READ URL PARAMETERS
+// ======================================================
+
+function readParameters() {
+
+  const params =
+    new URLSearchParams(
+      window.location.search
+    );
+
+
+  WEB_APP_URL =
+    params.get(
+      "webApp"
+    ) ||
+    "";
+
+
+  SESSION_TOKEN =
+    params.get(
+      "token"
+    ) ||
+    "";
+
+
+  STAFF_NAME =
+    params.get(
+      "name"
+    ) ||
+    sessionStorage.getItem(
+      "KPU_USER_NAME"
+    ) ||
+    "Petugas";
+
+
+  staffNameBox.textContent =
+    STAFF_NAME;
+
+
+  /*
+    Simpan session secara tempatan.
+  */
+
+  if (SESSION_TOKEN) {
+
+    sessionStorage.setItem(
+      "KPU_SESSION_TOKEN",
+      SESSION_TOKEN
+    );
+
+  }
+
+
+  if (WEB_APP_URL) {
+
+    sessionStorage.setItem(
+      "KPU_WEB_APP_URL",
+      WEB_APP_URL
+    );
+
+  }
+
+
+  /*
+    Jika parameter tiada,
+    cuba ambil daripada sessionStorage.
+  */
+
+  if (!WEB_APP_URL) {
+
+    WEB_APP_URL =
+      sessionStorage.getItem(
+        "KPU_WEB_APP_URL"
+      ) ||
+      "";
+
+  }
+
+
+  if (!SESSION_TOKEN) {
+
+    SESSION_TOKEN =
+      sessionStorage.getItem(
+        "KPU_SESSION_TOKEN"
+      ) ||
+      "";
+
+  }
+
+}
+
+
+// ======================================================
+// CHECK PARAMETERS
+// ======================================================
+
+function validateParameters() {
+
+  if (!WEB_APP_URL) {
+
+    showStatus(
+      "error",
+      "❌ URL sistem utama tidak diterima.<br>" +
+      "Sila kembali ke halaman Check-In dan buka scanner semula."
+    );
+
+    return false;
+
+  }
+
+
+  if (!SESSION_TOKEN) {
+
+    showStatus(
+      "error",
+      "❌ Sesi petugas tidak ditemui.<br>" +
+      "Sila login semula."
+    );
+
+    return false;
+
+  }
+
+
+  return true;
+
+}
+
+
+// ======================================================
+// START CAMERA
+// ======================================================
+
+async function startScanner() {
+
+  if (processing) {
+
+    return;
+
+  }
+
+
+  if (scannerRunning) {
+
+    return;
+
+  }
+
+
+  /*
+    Pastikan browser menyokong kamera.
+  */
+
+  if (
+    !navigator.mediaDevices ||
+    !navigator.mediaDevices.getUserMedia
+  ) {
+
+    showStatus(
+      "error",
+      "❌ Browser ini tidak menyokong akses kamera.<br>" +
+      "Sila gunakan Safari atau Chrome versi terkini."
+    );
+
+    return;
+
+  }
+
+
+  showStatus(
+    "info",
+    "📷 Memulakan kamera...<br>" +
+    "Sila benarkan akses kamera apabila diminta."
+  );
+
+
+  try {
+
+
+    /*
+      Kita uji permission kamera dahulu.
+
+      Ini juga memastikan browser benar-benar
+      boleh mengakses kamera sebelum scanner dimulakan.
+    */
+
+    const stream =
+      await navigator.mediaDevices.getUserMedia({
+        video: {
+          facingMode: {
+            ideal: "environment"
+          }
+        },
+        audio: false
+      });
+
+
+    /*
+      Tutup stream ujian.
+      html5-qrcode akan membuka stream sendiri.
+    */
+
+    stream
+      .getTracks()
+      .forEach(
+        function(track) {
+
+          track.stop();
+
+        }
+      );
+
+
+  } catch (error) {
+
+
+    console.error(
+      "Camera permission error:",
+      error
+    );
+
+
+    let message =
+      "❌ Kamera tidak dapat dibuka.";
+
+
+    if (
+      error &&
+      error.name ===
+      "NotAllowedError"
+    ) {
+
+      message +=
+        "<br><br>" +
+        "Sila tekan <strong>Allow</strong> " +
+        "apabila browser meminta akses kamera.";
+
+    }
+
+
+    else if (
+      error &&
+      error.name ===
+      "NotFoundError"
+    ) {
+
+      message +=
+        "<br><br>" +
+        "Kamera tidak ditemui pada peranti.";
+
+    }
+
+
+    else if (
+      error &&
+      error.name ===
+      "NotReadableError"
+    ) {
+
+      message +=
+        "<br><br>" +
+        "Kamera sedang digunakan oleh aplikasi lain.";
+
+    }
+
+
+    else {
+
+      message +=
+        "<br><br>" +
+        "Ralat: " +
+        escapeHtml(
+          error &&
+          error.message
+            ? error.message
+            : "Tidak diketahui"
+        );
+
+    }
+
+
+    showStatus(
+      "error",
+      message
+    );
+
+
+    return;
+
+  }
+
+
+  // ====================================================
+  // CREATE SCANNER
+  // ====================================================
+
+  html5QrCode =
+    new Html5Qrcode(
+      "reader"
+    );
+
+
+  const config = {
+
+    fps: 10,
+
+    qrbox: function(
+      width,
+      height
+    ) {
+
+      const size =
+        Math.min(
+          Math.floor(
+            width * 0.75
+          ),
+          280
+        );
+
+
+      return {
+        width: size,
+        height: size
+      };
+
+    },
+
+    aspectRatio: 1.0,
+
+    rememberLastUsedCamera: true
+
+  };
+
+
+  try {
+
+    await html5QrCode.start(
+
+      {
+        facingMode:
+          "environment"
+      },
+
+      config,
+
+      onScanSuccess,
+
+      onScanFailure
+
+    );
+
+
+    scannerRunning =
+      true;
+
+
+    showStatus(
+      "info",
+      "📷 <strong>Kamera aktif</strong><br>" +
+      "Arahkan kamera kepada QR Code peserta."
+    );
+
+
+  } catch (error) {
+
+
+    console.error(
+      "Scanner start error:",
+      error
+    );
+
+
+    scannerRunning =
+      false;
+
+
+    showStatus(
+      "error",
+      "❌ Scanner tidak dapat dimulakan.<br><br>" +
+      escapeHtml(
+        error &&
+        error.message
+          ? error.message
+          : "Ralat tidak diketahui."
+      )
+    );
+
+  }
+
+}
+
+
+// ======================================================
+// SCAN SUCCESS
+// ======================================================
+
+async function onScanSuccess(
+  decodedText,
+  decodedResult
+) {
+
+  if (processing) {
+
+    return;
+
+  }
+
+
+  processing =
+    true;
+
+
+  console.log(
+    "QR:",
+    decodedText
+  );
+
+
+  await stopScanner();
+
+
+  showStatus(
+    "info",
+    "⏳ QR Code dikesan.<br>" +
+    "Sedang menyemak peserta..."
+  );
+
+
+  /*
+    Untuk versi ini kita gunakan JSONP.
+
+    Sebab scanner berada di GitHub Pages
+    manakala backend berada di Google Apps Script.
+
+    Browser tidak membenarkan fetch biasa
+    jika server tidak menyediakan CORS.
+
+    JSONP menggunakan <script> dan tidak
+    memerlukan CORS.
+  */
+
+  verifyQRCodeJSONP(
+    decodedText
+  );
+
+}
+
+
+// ======================================================
+// SCAN FAILURE
+// ======================================================
+
+function onScanFailure(
+  errorMessage
+) {
+
+  /*
+    Jangan paparkan setiap kegagalan scan.
+    html5-qrcode akan memanggil fungsi ini
+    berkali-kali ketika kamera sedang mencari QR.
+  */
+
+}
+
+
+// ======================================================
+// VERIFY QR VIA JSONP
+// ======================================================
+
+function verifyQRCodeJSONP(
+  qrText
+) {
+
+  if (!WEB_APP_URL) {
+
+    showStatus(
+      "error",
+      "❌ URL Web App tidak tersedia."
+    );
+
+
+    processing =
+      false;
+
+    return;
+
+  }
+
+
+  /*
+    Callback unik.
+  */
+
+  const callbackName =
+    "kpuQRCallback_" +
+    Date.now();
+
+
+  /*
+    Fungsi callback global.
+  */
+
+  window[callbackName] =
+    function(response) {
+
+      try {
+
+        handleVerifyResponse(
+          response,
+          qrText
+        );
+
+      }
+
+      finally {
+
+        cleanupJSONP(
+          script,
+          callbackName
+        );
+
+      }
+
+    };
+
+
+  /*
+    Bina URL.
+
+    Endpoint ini akan kita sambungkan
+    kepada Code.gs.
+  */
+
+  const url =
+    WEB_APP_URL +
+    (
+      WEB_APP_URL.indexOf("?") >= 0
+        ? "&"
+        : "?"
+    ) +
+    "api=verify" +
+    "&token=" +
+    encodeURIComponent(
+      SESSION_TOKEN
+    ) +
+    "&qr=" +
+    encodeURIComponent(
+      qrText
+    ) +
+    "&callback=" +
+    encodeURIComponent(
+      callbackName
+    );
+
+
+  const script =
+    document.createElement(
+      "script"
+    );
+
+
+  script.src =
+    url;
+
+
+  script.async =
+    true;
+
+
+  script.onerror =
+    function() {
+
+      showStatus(
+        "error",
+        "❌ Tidak dapat menghubungi sistem utama.<br>" +
+        "Sila cuba scan semula."
+      );
+
+
+      processing =
+        false;
+
+
+      cleanupJSONP(
+        script,
+        callbackName
+      );
+
+    };
+
+
+  document
+    .body
+    .appendChild(
+      script
+    );
+
+
+}
+
+
+// ======================================================
+// CLEANUP JSONP
+// ======================================================
+
+function cleanupJSONP(
+  script,
+  callbackName
+) {
+
+  try {
+
+    if (
+      script &&
+      script.parentNode
+    ) {
+
+      script
+        .parentNode
+        .removeChild(
+          script
+        );
+
+    }
+
+  } catch (e) {}
+
+
+  try {
+
+    delete window[
+      callbackName
+    ];
+
+  } catch (e) {
+
+    window[
+      callbackName
+    ] = undefined;
+
+  }
+
+}
+
+
+// ======================================================
+// HANDLE VERIFY RESPONSE
+// ======================================================
+
+function handleVerifyResponse(
+  response,
+  qrText
+) {
+
+  console.log(
+    "Verify response:",
+    response
+  );
+
+
+  if (!response) {
+
+    showStatus(
+      "error",
+      "❌ Sistem tidak memberikan respons."
+    );
+
+
+    processing =
+      false;
+
+    return;
+
+  }
+
+
+  if (
+    response.success === false ||
+    response.valid === false
+  ) {
+
+    showInvalidResult(
+      response
+    );
+
+
+    return;
+
+  }
+
+
+  /*
+    Jika QR sah,
+    kita teruskan kepada check-in.
+  */
+
+  const participant =
+    response.participant ||
+    response.data ||
+    response;
+
+
+  const registrationID =
+    participant.registrationID ||
+    participant.id ||
+    participant.ID ||
+    participant[
+      "ID Pendaftaran"
+    ] ||
+    "";
+
+
+  if (!registrationID) {
+
+    showStatus(
+      "error",
+      "❌ QR sah tetapi ID Pendaftaran tidak ditemui."
+    );
+
+
+    processing =
+      false;
+
+    return;
+
+  }
+
+
+  processCheckInJSONP(
+    registrationID,
+    participant
+  );
+
+}
+
+
+// ======================================================
+// PROCESS CHECK-IN VIA JSONP
+// ======================================================
+
+function processCheckInJSONP(
+  registrationID,
+  participant
+) {
+
+  showStatus(
+    "info",
+    "⏳ Peserta sah.<br>" +
+    "Sedang merekodkan check-in..."
+  );
+
+
+  const callbackName =
+    "kpuCheckinCallback_" +
+    Date.now();
+
+
+  let script =
+    null;
+
+
+  window[callbackName] =
+    function(response) {
+
+      try {
+
+        handleCheckInResponse(
+          response,
+          participant
+        );
+
+      }
+
+      finally {
+
+        cleanupJSONP(
+          script,
+          callbackName
+        );
+
+      }
+
+    };
+
+
+  const url =
+    WEB_APP_URL +
+    (
+      WEB_APP_URL.indexOf("?") >= 0
+        ? "&"
+        : "?"
+    ) +
+    "api=checkin" +
+    "&token=" +
+    encodeURIComponent(
+      SESSION_TOKEN
+    ) +
+    "&registrationID=" +
+    encodeURIComponent(
+      registrationID
+    ) +
+    "&staff=" +
+    encodeURIComponent(
+      STAFF_NAME
+    ) +
+    "&callback=" +
+    encodeURIComponent(
+      callbackName
+    );
+
+
+  script =
+    document.createElement(
+      "script"
+    );
+
+
+  script.src =
+    url;
+
+
+  script.async =
+    true;
+
+
+  script.onerror =
+    function() {
+
+      showStatus(
+        "error",
+        "❌ Tidak dapat merekodkan check-in.<br>" +
+        "Sila cuba semula."
+      );
+
+
+      processing =
+        false;
+
+
+      cleanupJSONP(
+        script,
+        callbackName
+      );
+
+    };
+
+
+  document
+    .body
+    .appendChild(
+      script
+    );
+
+}
+
+
+// ======================================================
+// HANDLE CHECK-IN RESPONSE
+// ======================================================
+
+function handleCheckInResponse(
+  response,
+  participant
+) {
+
+  console.log(
+    "Check-in response:",
+    response
+  );
+
+
+  if (!response) {
+
+    showStatus(
+      "error",
+      "❌ Sistem tidak memberikan respons."
+    );
+
+
+    processing =
+      false;
+
+    return;
+
+  }
+
+
+  /*
+    PESERTA SUDAH CHECK-IN
+  */
+
+  if (
+    response.alreadyCheckedIn === true ||
+    response.status ===
+      "ALREADY_CHECKED_IN"
+  ) {
+
+    showAlreadyCheckedIn(
+      response,
+      participant
+    );
+
+
+    return;
+
+  }
+
+
+  /*
+    CHECK-IN BERJAYA
+  */
+
+  if (
+    response.success === true ||
+    response.valid === true ||
+    response.status ===
+      "SUCCESS"
+  ) {
+
+    showSuccess(
+      response,
+      participant
+    );
+
+
+    return;
+
+  }
+
+
+  /*
+    GAGAL
+  */
+
+  showStatus(
+    "error",
+    "❌ " +
+    escapeHtml(
+      response.message ||
+      "Check-in gagal."
+    )
+  );
+
+
+  processing =
+    false;
+
+}
+
+
+// ======================================================
+// INVALID QR
+// ======================================================
+
+function showInvalidResult(
+  response
+) {
+
+  resultBox.style.display =
+    "block";
+
+
+  resultTitle.textContent =
+    "❌ QR CODE TIDAK SAH";
+
+
+  resultTitle.style.color =
+    "#991b1b";
+
+
+  resultContent.innerHTML =
+    "<div style='text-align:center;color:#6b7280;'>" +
+    escapeHtml(
+      response.message ||
+      "QR Code tidak dikenali oleh sistem."
+    ) +
+    "</div>";
+
+
+  showStatus(
+    "error",
+    "❌ QR Code tidak sah."
+  );
+
+
+  scanAgainButton.style.display =
+    "block";
+
+
+  processing =
+    false;
+
+}
+
+
+// ======================================================
+// ALREADY CHECKED IN
+// ======================================================
+
+function showAlreadyCheckedIn(
+  response,
+  participant
+) {
+
+  resultBox.style.display =
+    "block";
+
+
+  resultTitle.textContent =
+    "⚠️ PESERTA SUDAH CHECK-IN";
+
+
+  resultTitle.style.color =
+    "#92400e";
+
+
+  const name =
+    participant &&
+    (
+      participant.name ||
+      participant.nama ||
+      participant[
+        "Nama Peserta"
+      ]
+    );
+
+
+  const id =
+    participant &&
+    (
+      participant.registrationID ||
+      participant.id ||
+      participant[
+        "ID Pendaftaran"
+      ]
+    );
+
+
+  resultContent.innerHTML =
+
+    makeResultRow(
+      "Nama Peserta",
+      name
+    ) +
+
+    makeResultRow(
+      "ID Pendaftaran",
+      id
+    ) +
+
+    makeResultRow(
+      "Status",
+      "SUDAH CHECK-IN"
+    );
+
+
+  showStatus(
+    "warning",
+    "⚠️ Peserta ini telah membuat check-in sebelum ini."
+  );
+
+
+  scanAgainButton.style.display =
+    "block";
+
+
+  processing =
+    false;
+
+}
+
+
+// ======================================================
+// SUCCESS
+// ======================================================
+
+function showSuccess(
+  response,
+  participant
+) {
+
+  resultBox.style.display =
+    "block";
+
+
+  resultTitle.textContent =
+    "✅ CHECK-IN BERJAYA";
+
+
+  resultTitle.style.color =
+    "#065f46";
+
+
+  const name =
+    participant &&
+    (
+      participant.name ||
+      participant.nama ||
+      participant[
+        "Nama Peserta"
+      ]
+    );
+
+
+  const id =
+    participant &&
+    (
+      participant.registrationID ||
+      participant.id ||
+      participant[
+        "ID Pendaftaran"
+      ]
+    );
+
+
+  const time =
+    response.time ||
+    response.checkInTime ||
+    response.timestamp ||
+    new Date()
+      .toLocaleString(
+        "ms-MY"
+      );
+
+
+  resultContent.innerHTML =
+
+    makeResultRow(
+      "Nama Peserta",
+      name
+    ) +
+
+    makeResultRow(
+      "ID Pendaftaran",
+      id
+    ) +
+
+    makeResultRow(
+      "Status",
+      "CHECK-IN BERJAYA"
+    ) +
+
+    makeResultRow(
+      "Masa",
+      time
+    ) +
+
+    makeResultRow(
+      "Petugas",
+      STAFF_NAME
+    );
+
+
+  showStatus(
+    "success",
+    "✅ <strong>CHECK-IN BERJAYA</strong><br>" +
+    "Peserta telah direkodkan dalam sistem."
+  );
+
+
+  scanAgainButton.style.display =
+    "block";
+
+
+  processing =
+    false;
+
+}
+
+
+// ======================================================
+// RESULT ROW
+// ======================================================
+
+function makeResultRow(
+  label,
+  value
+) {
+
+  return (
+
+    "<div class='result-row'>" +
+
+      "<div class='result-label'>" +
+
+        escapeHtml(
+          label
+        ) +
+
+      "</div>" +
+
+      "<div class='result-value'>" +
+
+        escapeHtml(
+          value ||
+          "-"
+        ) +
+
+      "</div>" +
+
+    "</div>"
+
+  );
+
+}
+
+
+// ======================================================
+// STOP SCANNER
+// ======================================================
+
+async function stopScanner() {
+
+  if (
+    !html5QrCode ||
+    !scannerRunning
+  ) {
+
+    return;
+
+  }
+
+
+  try {
+
+    await html5QrCode.stop();
+
+  }
+
+  catch (error) {
+
+    console.warn(
+      "Scanner stop:",
+      error
+    );
+
+  }
+
+
+  scannerRunning =
+    false;
+
+}
+
+
+// ======================================================
+// SCAN AGAIN
+// ======================================================
+
+async function scanAgain() {
+
+  resultBox.style.display =
+    "none";
+
+
+  scanAgainButton.style.display =
+    "none";
+
+
+  processing =
+    false;
+
+
+  showStatus(
+    "info",
+    "📷 Bersedia untuk scan peserta seterusnya..."
+  );
+
+
+  /*
+    Buang scanner lama.
+  */
+
+  try {
+
+    if (html5QrCode) {
+
+      await html5QrCode.clear();
+
+    }
+
+  } catch (e) {}
+
+
+  html5QrCode =
+    null;
+
+
+  /*
+    Bersihkan container.
+  */
+
+  document
+    .getElementById(
+      "reader"
+    )
+    .innerHTML =
+    "";
+
+
+  startScanner();
+
+}
+
+
+// ======================================================
+// BACK TO CHECK-IN
+// ======================================================
+
+function goBack() {
+
+  /*
+    Kita kembali ke halaman Apps Script.
+  */
+
+  if (!WEB_APP_URL) {
+
+    window.history.back();
+
+    return;
+
+  }
+
+
+  const separator =
+    WEB_APP_URL.indexOf("?") >= 0
+      ? "&"
+      : "?";
+
+
+  const url =
+    WEB_APP_URL +
+    separator +
+    "page=checkin" +
+    "&token=" +
+    encodeURIComponent(
+      SESSION_TOKEN
+    );
+
+
+  window.location.href =
+    url;
+
+}
+
+
+// ======================================================
+// PAGE LOAD
+// ======================================================
+
+window.addEventListener(
+  "load",
+  function() {
+
+    readParameters();
+
+
+    if (
+      !validateParameters()
+    ) {
+
+      return;
+
+    }
+
+
+    /*
+      Beri sedikit masa kepada
+      browser sebelum meminta permission kamera.
+    */
+
+    setTimeout(
+      function() {
+
+        startScanner();
+
+      },
+      500
+    );
+
+  }
+);
+
+
+// ======================================================
+// PAGE HIDDEN
+// ======================================================
+
+document.addEventListener(
+  "visibilitychange",
+  function() {
+
+    if (
+      document.hidden
+    ) {
+
+      stopScanner();
+
+    }
+
+  }
+);
+
+
+</script>
+
+</body>
+
+</html>

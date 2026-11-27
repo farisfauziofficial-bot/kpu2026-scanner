@@ -1,1050 +1,1411 @@
-<!DOCTYPE html>
-<html lang="ms">
-
-<head>
-
-  <meta charset="UTF-8">
-
-  <meta
-    name="viewport"
-    content="width=device-width, initial-scale=1.0">
-
-  <title>
-    Scanner Check-In - KPU 2026
-  </title>
-
-
-  <!--
-    LIBRARY QR SCANNER
-
-    Kita gunakan html5-qrcode.
-    Kamera dibuka pada domain GitHub Pages,
-    bukan pada Google Apps Script.
-  -->
-
-  <script src="https://unpkg.com/html5-qrcode"></script>
+/*******************************************************
+ * PROGRAM KHITAN PERDANA KASIH UKHWAH 2026
+ * BACKEND GOOGLE APPS SCRIPT
+ *
+ * Versi: 1.0
+ * Tarikh Program: 5 Disember 2026
+ *
+ * Sistem:
+ * - Pendaftaran peserta
+ * - Auto IC → Tarikh Lahir
+ * - Auto kira umur
+ * - Duplicate IC detection
+ * - Quota 400 peserta
+ * - Generate Registration ID
+ * - QR Code
+ * - Email confirmation
+ * - Staff Login
+ * - QR Check-In
+ * - Dashboard
+ *******************************************************/
 
 
-  <style>
+/* =====================================================
+   CONFIGURATION
+===================================================== */
 
-    * {
-      box-sizing: border-box;
-    }
+const CONFIG = {
+
+  EVENT_NAME: "PROGRAM KHITAN PERDANA KASIH UKHWAH 2026",
+
+  EVENT_DATE: "5 Disember 2026",
+
+  EVENT_DATE_ISO: "2026-12-05",
+
+  EVENT_TIME: "7.30 Pagi",
+
+  EVENT_VENUE:
+    "Tadika Tengku Anis 1, Kampung Sireh, Kota Bharu, Kelantan",
+
+  MAX_REGISTRATION: 400,
+
+  SHEET_NAME: "Pendaftaran",
+
+  STAFF_SHEET_NAME: "Petugas",
+
+  EVENT_PREFIX: "KPU2026",
+
+  WHATSAPP_GROUP:
+    "https://chat.whatsapp.com/Ijbq9u9YuszLX9RGz6hsLY?s=sh&p=a&iam=2",
+
+  QR_SIZE: 350,
+
+  SESSION_DURATION_SECONDS: 21600 // 6 jam
+};
 
 
-    html,
-    body {
-      margin: 0;
-      padding: 0;
-      min-height: 100%;
-    }
+/* =====================================================
+   SHEET HEADERS
+===================================================== */
+
+const REGISTRATION_HEADERS = [
+  "Timestamp",
+  "ID Pendaftaran",
+  "Nama Peserta",
+  "No IC Peserta",
+  "Tarikh Lahir",
+  "Umur",
+  "Alamat Peserta",
+  "Sekolah",
+  "Nama Penjaga",
+  "IC Penjaga",
+  "Telefon Penjaga",
+  "Email Penjaga",
+  "Alamat Penjaga",
+  "Status Pendaftaran",
+  "Status Check-In",
+  "Masa Check-In",
+  "Petugas Check-In"
+];
 
 
-    body {
+const STAFF_HEADERS = [
+  "Nama",
+  "Username",
+  "Password Hash",
+  "Status",
+  "Peranan"
+];
 
-      min-height: 100vh;
 
-      font-family:
-        Arial,
-        Helvetica,
-        sans-serif;
+/* =====================================================
+   WEB APP ROUTER
+===================================================== */
 
-      background:
-        linear-gradient(
-          135deg,
-          #064e3b,
-          #0f766e
+function doGet(e) {
+
+  /* =================================================
+     API JSONP UNTUK GITHUB SCANNER
+     GitHub Pages dan Apps Script berada pada domain
+     berbeza. JSONP digunakan supaya scanner boleh
+     berkomunikasi tanpa isu CORS.
+  ================================================= */
+
+  const params =
+    (e && e.parameter) || {};
+
+  const api =
+    String(params.api || "").toLowerCase();
+
+  if (api === "verify" || api === "checkin") {
+
+    return handleScannerApi_(params);
+
+  }
+
+
+  const page = e && e.parameter && e.parameter.page
+    ? e.parameter.page.toLowerCase()
+    : "index";
+
+  let fileName = "Index";
+
+  if (page === "checkin") {
+    fileName = "CheckIn";
+  }
+
+  if (page === "dashboard") {
+    fileName = "Dashboard";
+  }
+
+  if (page === "login") {
+    fileName = "Login";
+  }
+
+  return HtmlService
+    .createTemplateFromFile(fileName)
+    .evaluate()
+    .setTitle(CONFIG.EVENT_NAME)
+    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL)
+    .addMetaTag(
+      "viewport",
+      "width=device-width, initial-scale=1"
+    );
+}
+
+
+/* =====================================================
+   GITHUB SCANNER API - JSONP
+===================================================== */
+
+function handleScannerApi_(params) {
+
+  const callback =
+    String(params.callback || "").trim();
+
+  /* Hanya benarkan nama callback JavaScript yang sah. */
+  if (!/^[A-Za-z_$][0-9A-Za-z_$]*$/.test(callback)) {
+
+    return ContentService
+      .createTextOutput(
+        JSON.stringify({
+          success: false,
+          status: "ERROR",
+          message: "Callback JSONP tidak sah."
+        })
+      )
+      .setMimeType(
+        ContentService.MimeType.JSON
+      );
+  }
+
+
+  let result;
+
+  try {
+
+    const api =
+      String(params.api || "").toLowerCase();
+
+    const token =
+      String(params.token || "").trim();
+
+    if (!token) {
+
+      result = {
+        success: false,
+        status: "AUTH_ERROR",
+        message: "Sesi petugas tidak ditemui."
+      };
+
+    } else if (api === "verify") {
+
+      const qrText =
+        String(params.qr || "").trim();
+
+      result =
+        verifyQRCode(
+          token,
+          qrText
         );
 
-      padding:
-        18px;
+    } else if (api === "checkin") {
+
+      const registrationID =
+        String(params.registrationID || "").trim();
+
+      result =
+        processCheckIn(
+          token,
+          registrationID
+        );
+
+    } else {
+
+      result = {
+        success: false,
+        status: "ERROR",
+        message: "API tidak dikenali."
+      };
+    }
+
+  } catch (error) {
+
+    result = {
+      success: false,
+      status: "ERROR",
+      message:
+        error && error.message
+          ? error.message
+          : "Ralat API."
+    };
+
+  }
+
+
+  const payload =
+    callback +
+    "(" +
+    JSON.stringify(result) +
+    ");";
+
+
+  return ContentService
+    .createTextOutput(payload)
+    .setMimeType(
+      ContentService.MimeType.JAVASCRIPT
+    );
+}
+
+
+/* =====================================================
+   GET WEB APP URL
+===================================================== */
+
+function getWebAppUrl() {
+
+  return ScriptApp.getService().getUrl();
+
+}
+
+
+/* =====================================================
+   INCLUDE HTML
+===================================================== */
+
+function include(filename) {
+
+  return HtmlService
+    .createHtmlOutputFromFile(filename)
+    .getContent();
+
+}
+
+
+/* =====================================================
+   GET / CREATE SPREADSHEET
+===================================================== */
+
+function getSpreadsheet() {
+
+  const properties =
+    PropertiesService.getScriptProperties();
+
+  let spreadsheetId =
+    properties.getProperty("SPREADSHEET_ID");
+
+  if (spreadsheetId) {
+
+    try {
+
+      return SpreadsheetApp.openById(spreadsheetId);
+
+    } catch (error) {
+
+      properties.deleteProperty("SPREADSHEET_ID");
+
+    }
+  }
+
+  const activeSpreadsheet =
+    SpreadsheetApp.getActiveSpreadsheet();
+
+  if (!activeSpreadsheet) {
+
+    throw new Error(
+      "Spreadsheet tidak ditemui. Sila jalankan SETUP_SYSTEM() terlebih dahulu."
+    );
+
+  }
+
+  properties.setProperty(
+    "SPREADSHEET_ID",
+    activeSpreadsheet.getId()
+  );
+
+  return activeSpreadsheet;
+}
+
+
+/* =====================================================
+   GET REGISTRATION SHEET
+===================================================== */
+
+function getRegistrationSheet() {
+
+  const ss = getSpreadsheet();
+
+  let sheet =
+    ss.getSheetByName(CONFIG.SHEET_NAME);
+
+  if (!sheet) {
+
+    sheet =
+      ss.insertSheet(CONFIG.SHEET_NAME);
+
+    sheet
+      .getRange(
+        1,
+        1,
+        1,
+        REGISTRATION_HEADERS.length
+      )
+      .setValues([REGISTRATION_HEADERS]);
+
+    formatRegistrationSheet(sheet);
+  }
+
+  return sheet;
+}
+
+
+/* =====================================================
+   GET STAFF SHEET
+===================================================== */
+
+function getStaffSheet() {
+
+  const ss = getSpreadsheet();
+
+  let sheet =
+    ss.getSheetByName(CONFIG.STAFF_SHEET_NAME);
+
+  if (!sheet) {
+
+    sheet =
+      ss.insertSheet(CONFIG.STAFF_SHEET_NAME);
+
+    sheet
+      .getRange(
+        1,
+        1,
+        1,
+        STAFF_HEADERS.length
+      )
+      .setValues([STAFF_HEADERS]);
+
+    formatStaffSheet(sheet);
+  }
+
+  return sheet;
+}
+
+
+/* =====================================================
+   FORMAT REGISTRATION SHEET
+===================================================== */
+
+function formatRegistrationSheet(sheet) {
+
+  sheet
+    .getRange(
+      1,
+      1,
+      1,
+      REGISTRATION_HEADERS.length
+    )
+    .setFontWeight("bold")
+    .setBackground("#0f766e")
+    .setFontColor("#ffffff");
+
+  sheet.setFrozenRows(1);
+
+  sheet.autoResizeColumns(
+    1,
+    REGISTRATION_HEADERS.length
+  );
+
+}
+
+
+/* =====================================================
+   FORMAT STAFF SHEET
+===================================================== */
+
+function formatStaffSheet(sheet) {
+
+  sheet
+    .getRange(
+      1,
+      1,
+      1,
+      STAFF_HEADERS.length
+    )
+    .setFontWeight("bold")
+    .setBackground("#1d4ed8")
+    .setFontColor("#ffffff");
+
+  sheet.setFrozenRows(1);
+
+  sheet.autoResizeColumns(
+    1,
+    STAFF_HEADERS.length
+  );
+
+}
+
+
+/* =====================================================
+   SETUP SYSTEM
+===================================================== */
+
+function SETUP_SYSTEM() {
+
+  const ss =
+    SpreadsheetApp.getActiveSpreadsheet();
+
+  if (!ss) {
+
+    throw new Error(
+      "Sila buka Apps Script melalui Google Sheet."
+    );
+
+  }
+
+  PropertiesService
+    .getScriptProperties()
+    .setProperty(
+      "SPREADSHEET_ID",
+      ss.getId()
+    );
+
+
+  /* Pendaftaran */
+
+  let registrationSheet =
+    ss.getSheetByName(CONFIG.SHEET_NAME);
+
+  if (!registrationSheet) {
+
+    registrationSheet =
+      ss.insertSheet(CONFIG.SHEET_NAME);
+
+  }
+
+  registrationSheet.clear();
+
+  registrationSheet
+    .getRange(
+      1,
+      1,
+      1,
+      REGISTRATION_HEADERS.length
+    )
+    .setValues([REGISTRATION_HEADERS]);
+
+  formatRegistrationSheet(
+    registrationSheet
+  );
+
+
+  /* Petugas */
+
+  let staffSheet =
+    ss.getSheetByName(CONFIG.STAFF_SHEET_NAME);
+
+  if (!staffSheet) {
+
+    staffSheet =
+      ss.insertSheet(CONFIG.STAFF_SHEET_NAME);
+
+  }
+
+  if (
+    staffSheet.getLastRow() === 0 ||
+    staffSheet.getRange(1, 1).getValue() === ""
+  ) {
+
+    staffSheet
+      .getRange(
+        1,
+        1,
+        1,
+        STAFF_HEADERS.length
+      )
+      .setValues([STAFF_HEADERS]);
+
+  }
+
+  formatStaffSheet(staffSheet);
+
+
+  /* Create default admin */
+
+  createDefaultAdmin();
+
+
+  return {
+    success: true,
+    message:
+      "Sistem berjaya disediakan.",
+    spreadsheetId:
+      ss.getId(),
+    spreadsheetUrl:
+      ss.getUrl()
+  };
+
+}
+
+
+/* =====================================================
+   CREATE DEFAULT ADMIN
+===================================================== */
+
+function createDefaultAdmin() {
+
+  const sheet =
+    getStaffSheet();
+
+  const lastRow =
+    sheet.getLastRow();
+
+
+  /* Jangan create jika sudah ada */
+
+  if (lastRow > 1) {
+
+    return;
+
+  }
+
+
+  /*
+   * Username:
+   * admin
+   *
+   * Password:
+   * akan dijana secara rawak
+   *
+   * Password plaintext TIDAK disimpan.
+   */
+
+  const username = "admin";
+
+  const password =
+    generateRandomPassword(12);
+
+  const hash =
+    hashPassword(password);
+
+
+  sheet
+    .appendRow([
+      "Administrator",
+      username,
+      hash,
+      "AKTIF",
+      "ADMIN"
+    ]);
+
+
+  Logger.log(
+    "======================================"
+  );
+
+  Logger.log(
+    "AKAUN ADMIN BERJAYA DICIPTA"
+  );
+
+  Logger.log(
+    "Username: " + username
+  );
+
+  Logger.log(
+    "Password: " + password
+  );
+
+  Logger.log(
+    "SIMPAN PASSWORD INI."
+  );
+
+  Logger.log(
+    "Password tidak disimpan sebagai plaintext."
+  );
+
+  Logger.log(
+    "======================================"
+  );
+
+
+  return password;
+}
+
+
+/* =====================================================
+   RANDOM PASSWORD
+===================================================== */
+
+function generateRandomPassword(length) {
+
+  const chars =
+    "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
+
+  let result = "";
+
+  for (let i = 0; i < length; i++) {
+
+    const index =
+      Math.floor(
+        Math.random() * chars.length
+      );
+
+    result += chars.charAt(index);
+
+  }
+
+  return result;
+}
+
+
+/* =====================================================
+   PASSWORD HASH
+===================================================== */
+
+function hashPassword(password) {
+
+  if (!password) {
+
+    throw new Error(
+      "Password diperlukan."
+    );
+
+  }
+
+  const digest =
+    Utilities.computeDigest(
+      Utilities.DigestAlgorithm.SHA_256,
+      password,
+      Utilities.Charset.UTF_8
+    );
+
+  return digest
+    .map(function(byte) {
+
+      const value =
+        byte < 0
+          ? byte + 256
+          : byte;
+
+      return ("0" + value.toString(16))
+        .slice(-2);
+
+    })
+    .join("");
+
+}
+
+
+/* =====================================================
+   NORMALIZE IC
+===================================================== */
+
+function normalizeIC(ic) {
+
+  if (ic === null || ic === undefined) {
+
+    return "";
+
+  }
+
+  return String(ic)
+    .replace(/\D/g, "")
+    .trim();
+
+}
+
+
+/* =====================================================
+   VALIDATE IC
+===================================================== */
+
+function validateIC(ic) {
+
+  const normalized =
+    normalizeIC(ic);
+
+  if (!/^\d{12}$/.test(normalized)) {
+
+    return {
+      valid: false,
+      message:
+        "No. Kad Pengenalan mestilah 12 digit."
+    };
+
+  }
+
+  return {
+    valid: true,
+    ic: normalized
+  };
+
+}
+
+
+/* =====================================================
+   GET BIRTH DATE FROM MALAYSIAN IC
+===================================================== */
+
+function getBirthDateFromIC(ic) {
+
+  const normalized =
+    normalizeIC(ic);
+
+  if (
+    !/^\d{12}$/.test(normalized)
+  ) {
+
+    throw new Error(
+      "No. IC tidak sah."
+    );
+
+  }
+
+
+  const yy =
+    parseInt(
+      normalized.substring(0, 2),
+      10
+    );
+
+  const mm =
+    parseInt(
+      normalized.substring(2, 4),
+      10
+    );
+
+  const dd =
+    parseInt(
+      normalized.substring(4, 6),
+      10
+    );
+
+
+  /*
+   * Tahun program = 2026
+   *
+   * Jika YY <= 26
+   * → 2000+
+   *
+   * Jika YY > 26
+   * → 1900+
+   */
+
+  const eventYear = 2026;
+
+  const currentTwoDigit =
+    eventYear % 100;
+
+  const year =
+    yy <= currentTwoDigit
+      ? 2000 + yy
+      : 1900 + yy;
+
+
+  const date =
+    new Date(
+      year,
+      mm - 1,
+      dd
+    );
+
+
+  if (
+    date.getFullYear() !== year ||
+    date.getMonth() !== mm - 1 ||
+    date.getDate() !== dd
+  ) {
+
+    throw new Error(
+      "Tarikh lahir dalam No. IC tidak sah."
+    );
+
+  }
+
+
+  return date;
+
+}
+
+
+/* =====================================================
+   FORMAT DATE
+===================================================== */
+
+function formatBirthDate(date) {
+
+  if (!(date instanceof Date)) {
+
+    return "";
+
+  }
+
+  return Utilities.formatDate(
+    date,
+    Session.getScriptTimeZone(),
+    "dd/MM/yyyy"
+  );
+
+}
+
+
+/* =====================================================
+   CALCULATE AGE
+===================================================== */
+
+function calculateAge(birthDate) {
+
+  if (!(birthDate instanceof Date)) {
+
+    return null;
+
+  }
+
+
+  const eventDate =
+    new Date(
+      2026,
+      11,
+      5
+    );
+
+
+  let age =
+    eventDate.getFullYear()
+    -
+    birthDate.getFullYear();
+
+
+  const monthDifference =
+    eventDate.getMonth()
+    -
+    birthDate.getMonth();
+
+
+  if (
+    monthDifference < 0 ||
+    (
+      monthDifference === 0 &&
+      eventDate.getDate()
+      <
+      birthDate.getDate()
+    )
+  ) {
+
+    age--;
+
+  }
+
+
+  return age;
+
+}
+
+
+/* =====================================================
+   CHECK DUPLICATE IC
+===================================================== */
+
+function checkDuplicateIC(ic) {
+
+  const normalized =
+    normalizeIC(ic);
+
+  const sheet =
+    getRegistrationSheet();
+
+  const lastRow =
+    sheet.getLastRow();
+
+
+  if (lastRow <= 1) {
+
+    return {
+      exists: false
+    };
+
+  }
+
+
+  const values =
+    sheet
+      .getRange(
+        2,
+        4,
+        lastRow - 1,
+        1
+      )
+      .getValues();
+
+
+  for (let i = 0; i < values.length; i++) {
+
+    const existing =
+      normalizeIC(values[i][0]);
+
+    if (existing === normalized) {
+
+      const row =
+        i + 2;
+
+      const id =
+        sheet
+          .getRange(row, 2)
+          .getValue();
+
+      const name =
+        sheet
+          .getRange(row, 3)
+          .getValue();
+
+      return {
+        exists: true,
+        row: row,
+        id: id,
+        name: name
+      };
 
     }
 
+  }
 
-    .container {
 
-      width: 100%;
+  return {
+    exists: false
+  };
 
-      max-width: 520px;
+}
 
-      margin:
-        0 auto;
 
-    }
+/* =====================================================
+   CHECK REGISTRATION LIMIT
+===================================================== */
 
+function checkRegistrationLimit() {
 
-    .card {
+  const sheet =
+    getRegistrationSheet();
 
-      background: #ffffff;
+  const lastRow =
+    sheet.getLastRow();
 
-      border-radius: 24px;
+  const total =
+    Math.max(
+      0,
+      lastRow - 1
+    );
 
-      padding:
-        25px 20px 28px;
 
-      box-shadow:
-        0 20px 50px
-        rgba(0, 0, 0, 0.20);
+  return {
+    total: total,
+    maximum:
+      CONFIG.MAX_REGISTRATION,
+    remaining:
+      Math.max(
+        0,
+        CONFIG.MAX_REGISTRATION - total
+      ),
+    full:
+      total >= CONFIG.MAX_REGISTRATION
+  };
 
-    }
+}
 
 
-    /* ==================================================
-       HEADER
-    ================================================== */
+/* =====================================================
+   GENERATE REGISTRATION ID
+===================================================== */
 
-    .logo {
+function generateRegistrationID() {
 
-      width: 76px;
+  const sheet =
+    getRegistrationSheet();
 
-      height: 76px;
+  const lastRow =
+    sheet.getLastRow();
 
-      margin:
-        0 auto 16px;
 
-      border-radius: 50%;
+  let maxNumber = 0;
 
-      background: #ecfdf5;
 
-      display: flex;
+  if (lastRow > 1) {
 
-      align-items: center;
+    const ids =
+      sheet
+        .getRange(
+          2,
+          2,
+          lastRow - 1,
+          1
+        )
+        .getValues();
 
-      justify-content: center;
 
-      font-size: 38px;
+    ids.forEach(function(row) {
 
-    }
+      const id =
+        String(row[0] || "");
 
+      const match =
+        id.match(
+          /^KPU2026-(\d+)$/
+        );
 
-    h1 {
+      if (match) {
 
-      margin: 0;
+        const number =
+          parseInt(
+            match[1],
+            10
+          );
 
-      text-align: center;
+        if (number > maxNumber) {
 
-      color: #064e3b;
+          maxNumber = number;
 
-      font-size: 27px;
+        }
 
-      line-height: 1.2;
-
-    }
-
-
-    .subtitle {
-
-      margin-top: 8px;
-
-      text-align: center;
-
-      color: #6b7280;
-
-      font-size: 14px;
-
-      line-height: 1.5;
-
-    }
-
-
-    .event {
-
-      margin-top: 10px;
-
-      text-align: center;
-
-      color: #0f766e;
-
-      font-weight: 700;
-
-      font-size: 14px;
-
-      line-height: 1.5;
-
-    }
-
-
-    /* ==================================================
-       USER
-    ================================================== */
-
-    .staff-box {
-
-      margin-top: 20px;
-
-      padding: 15px;
-
-      border-radius: 14px;
-
-      background: #f8fafc;
-
-      border:
-        1px solid #e5e7eb;
-
-      text-align: center;
-
-    }
-
-
-    .staff-label {
-
-      color: #6b7280;
-
-      font-size: 13px;
-
-    }
-
-
-    .staff-name {
-
-      margin-top: 5px;
-
-      color: #111827;
-
-      font-size: 17px;
-
-      font-weight: 700;
-
-    }
-
-
-    /* ==================================================
-       STATUS
-    ================================================== */
-
-    .status {
-
-      display: none;
-
-      margin-top: 18px;
-
-      padding: 15px;
-
-      border-radius: 13px;
-
-      text-align: center;
-
-      font-size: 15px;
-
-      line-height: 1.5;
-
-    }
-
-
-    .status.info {
-
-      display: block;
-
-      background: #eff6ff;
-
-      border:
-        1px solid #bfdbfe;
-
-      color: #1e40af;
-
-    }
-
-
-    .status.success {
-
-      display: block;
-
-      background: #ecfdf5;
-
-      border:
-        1px solid #a7f3d0;
-
-      color: #065f46;
-
-    }
-
-
-    .status.error {
-
-      display: block;
-
-      background: #fef2f2;
-
-      border:
-        1px solid #fecaca;
-
-      color: #991b1b;
-
-    }
-
-
-    .status.warning {
-
-      display: block;
-
-      background: #fffbeb;
-
-      border:
-        1px solid #fde68a;
-
-      color: #92400e;
-
-    }
-
-
-    /* ==================================================
-       SCANNER
-    ================================================== */
-
-    #reader {
-
-      width: 100%;
-
-      margin-top: 20px;
-
-      border:
-        1px solid #d1d5db;
-
-      border-radius: 16px;
-
-      overflow: hidden;
-
-      background: #111827;
-
-    }
-
-
-    #reader video {
-
-      width: 100% !important;
-
-      height: auto !important;
-
-      border-radius: 15px;
-
-    }
-
-
-    #reader__scan_region {
-
-      min-height: 250px;
-
-    }
-
-
-    #reader__dashboard {
-
-      padding: 10px !important;
-
-      background: #ffffff;
-
-    }
-
-
-    #reader__dashboard_section {
-
-      padding: 5px !important;
-
-    }
-
-
-    #reader button {
-
-      border: none !important;
-
-      border-radius: 10px !important;
-
-      padding:
-        10px 15px !important;
-
-      background: #0f766e !important;
-
-      color: #ffffff !important;
-
-      font-weight: 700 !important;
-
-    }
-
-
-    #reader select {
-
-      max-width: 100% !important;
-
-      padding: 8px !important;
-
-      border-radius: 8px !important;
-
-    }
-
-
-    /* ==================================================
-       RESULT
-    ================================================== */
-
-    .result {
-
-      display: none;
-
-      margin-top: 18px;
-
-      padding: 18px;
-
-      border-radius: 15px;
-
-      background: #f8fafc;
-
-      border:
-        1px solid #e5e7eb;
-
-    }
-
-
-    .result-title {
-
-      text-align: center;
-
-      font-size: 21px;
-
-      font-weight: 700;
-
-      margin-bottom: 15px;
-
-    }
-
-
-    .result-row {
-
-      display: flex;
-
-      justify-content: space-between;
-
-      gap: 15px;
-
-      padding:
-        9px 0;
-
-      border-bottom:
-        1px solid #e5e7eb;
-
-      font-size: 14px;
-
-    }
-
-
-    .result-row:last-child {
-
-      border-bottom: none;
-
-    }
-
-
-    .result-label {
-
-      color: #6b7280;
-
-    }
-
-
-    .result-value {
-
-      color: #111827;
-
-      font-weight: 700;
-
-      text-align: right;
-
-      word-break: break-word;
-
-    }
-
-
-    /* ==================================================
-       BUTTONS
-    ================================================== */
-
-    .button {
-
-      width: 100%;
-
-      min-height: 55px;
-
-      margin-top: 15px;
-
-      border: none;
-
-      border-radius: 12px;
-
-      font-size: 16px;
-
-      font-weight: 700;
-
-      cursor: pointer;
-
-      -webkit-tap-highlight-color:
-        transparent;
-
-    }
-
-
-    .button-primary {
-
-      background: #0f766e;
-
-      color: #ffffff;
-
-    }
-
-
-    .button-primary:active {
-
-      transform:
-        scale(0.99);
-
-    }
-
-
-    .button-danger {
-
-      background: #dc2626;
-
-      color: #ffffff;
-
-    }
-
-
-    .button-secondary {
-
-      background: #e5e7eb;
-
-      color: #374151;
-
-    }
-
-
-    .button:disabled {
-
-      opacity: 0.55;
-
-      cursor: not-allowed;
-
-    }
-
-
-    /* ==================================================
-       FOOTER
-    ================================================== */
-
-    .footer {
-
-      margin-top: 20px;
-
-      text-align: center;
-
-      color: #9ca3af;
-
-      font-size: 11px;
-
-      line-height: 1.5;
-
-    }
-
-
-    /* ==================================================
-       LOADING
-    ================================================== */
-
-    .loading {
-
-      display: inline-block;
-
-      width: 16px;
-
-      height: 16px;
-
-      border:
-        2px solid
-        rgba(255,255,255,0.4);
-
-      border-top-color:
-        #ffffff;
-
-      border-radius: 50%;
-
-      animation:
-        spin 0.8s linear infinite;
-
-      vertical-align: middle;
-
-      margin-right: 7px;
-
-    }
-
-
-    @keyframes spin {
-
-      to {
-        transform: rotate(360deg);
       }
 
-    }
+    });
+
+  }
 
 
-    /* ==================================================
-       MOBILE
-    ================================================== */
+  const nextNumber =
+    maxNumber + 1;
 
-    @media (max-width: 600px) {
 
-      body {
+  return (
+    CONFIG.EVENT_PREFIX
+    +
+    "-"
+    +
+    String(nextNumber)
+      .padStart(4, "0")
+  );
 
-        padding:
-          12px;
+}
 
+
+/* =====================================================
+   GENERATE QR PAYLOAD
+===================================================== */
+
+function createQRPayload(
+  registrationID,
+  participantName,
+  participantIC
+) {
+
+  return JSON.stringify({
+
+    id: registrationID,
+
+    name: participantName,
+
+    ic: participantIC
+
+  });
+
+}
+
+
+/* =====================================================
+   GENERATE QR CODE IMAGE
+===================================================== */
+
+function generateQRCode(
+  registrationID,
+  participantName,
+  participantIC
+) {
+
+  const payload =
+    createQRPayload(
+      registrationID,
+      participantName,
+      participantIC
+    );
+
+
+  const url =
+    "https://quickchart.io/qr"
+    +
+    "?text="
+    +
+    encodeURIComponent(payload)
+    +
+    "&size="
+    +
+    CONFIG.QR_SIZE
+    +
+    "&margin=2";
+
+
+  const response =
+    UrlFetchApp.fetch(
+      url,
+      {
+        muteHttpExceptions: true
       }
+    );
 
 
-      .card {
+  if (
+    response.getResponseCode() !== 200
+  ) {
 
-        padding:
-          22px 16px 25px;
+    throw new Error(
+      "QR Code gagal dijana."
+    );
 
-        border-radius: 20px;
-
-      }
-
-
-      h1 {
-
-        font-size: 25px;
-
-      }
+  }
 
 
-      .result-row {
+  return response.getBlob()
+    .setName(
+      registrationID + ".png"
+    );
 
-        flex-direction: column;
-
-        gap: 3px;
-
-      }
-
-
-      .result-value {
-
-        text-align: left;
-
-      }
-
-    }
-
-  </style>
-
-</head>
+}
 
 
-<body>
+/* =====================================================
+   SEND CONFIRMATION EMAIL
+===================================================== */
+
+function sendConfirmationEmail(
+  data
+) {
+
+  const qrBlob =
+    generateQRCode(
+      data.registrationID,
+      data.participantName,
+      data.participantIC
+    );
 
 
-<div class="container">
-
-  <div class="card">
-
-
-    <!-- ==================================================
-         HEADER
-    ================================================== -->
-
-    <div class="logo">
-      📱
-    </div>
+  const subject =
+    "Pengesahan Pendaftaran – Program Khitan Perdana Kasih Ukhwah";
 
 
-    <h1>
-      SCANNER CHECK-IN
-    </h1>
+  const htmlBody = `
 
+  <div style="
+    font-family:Arial,Helvetica,sans-serif;
+    background:#f4f7f7;
+    padding:20px;
+  ">
 
-    <div class="subtitle">
-      Sistem Check-In Peserta
-    </div>
+    <div style="
+      max-width:650px;
+      margin:auto;
+      background:#ffffff;
+      border-radius:16px;
+      overflow:hidden;
+      box-shadow:0 4px 20px rgba(0,0,0,0.08);
+    ">
 
+      <div style="
+        background:#0f766e;
+        color:#ffffff;
+        padding:25px;
+        text-align:center;
+      ">
 
-    <div class="event">
-      PROGRAM KHITAN PERDANA<br>
-      KASIH UKHWAH 2026
-    </div>
+        <h2 style="
+          margin:0;
+          font-size:22px;
+        ">
+          PROGRAM KHITAN PERDANA
+          KASIH UKHWAH 2026
+        </h2>
 
+        <p style="
+          margin:8px 0 0;
+          font-size:14px;
+        ">
+          PENGESAHAN PENDAFTARAN PESERTA
+        </p>
 
-    <!-- ==================================================
-         STAFF
-    ================================================== -->
-
-    <div class="staff-box">
-
-      <div class="staff-label">
-        👤 PETUGAS
       </div>
 
-      <div
-        id="staffName"
-        class="staff-name">
 
-        Memeriksa sesi...
+      <div style="
+        padding:25px;
+      ">
+
+        <p>
+          Assalamualaikum dan salam sejahtera.
+        </p>
+
+        <p>
+          Tahniah! Pendaftaran peserta bagi
+          <strong>
+            Program Khitan Perdana Kasih Ukhwah 2026
+          </strong>
+          telah berjaya diterima.
+        </p>
+
+
+        <div style="
+          background:#f0fdfa;
+          border-radius:12px;
+          padding:18px;
+          margin:20px 0;
+        ">
+
+          <h3 style="
+            margin-top:0;
+            color:#0f766e;
+          ">
+            Maklumat Peserta
+          </h3>
+
+          <p>
+            <strong>Nama:</strong>
+            ${escapeHtml(data.participantName)}
+          </p>
+
+          <p>
+            <strong>No. IC:</strong>
+            ${escapeHtml(data.participantIC)}
+          </p>
+
+          <p>
+            <strong>ID Pendaftaran:</strong>
+            ${escapeHtml(data.registrationID)}
+          </p>
+
+          <p>
+            <strong>Tarikh:</strong>
+            ${CONFIG.EVENT_DATE}
+          </p>
+
+          <p>
+            <strong>Masa:</strong>
+            ${CONFIG.EVENT_TIME}
+          </p>
+
+          <p>
+            <strong>Tempat:</strong>
+            ${CONFIG.EVENT_VENUE}
+          </p>
+
+        </div>
+
+
+        <div style="
+          text-align:center;
+          margin:25px 0;
+        ">
+
+          <h3>
+            QR CODE PENDAFTARAN
+          </h3>
+
+          <img
+            src="cid:qrcode"
+            style="
+              width:280px;
+              max-width:80%;
+              height:auto;
+            "
+          />
+
+          <p style="
+            color:#555;
+            font-size:13px;
+          ">
+            Sila simpan email ini dan tunjukkan
+            QR Code kepada petugas pada hari program.
+          </p>
+
+        </div>
+
+
+        <div style="
+          background:#fff7ed;
+          border-left:4px solid #f97316;
+          padding:15px;
+          margin:20px 0;
+        ">
+
+          <strong>
+            PERINGATAN
+          </strong>
+
+          <p style="margin-bottom:0;">
+            Sila hadir bersama penjaga pada
+            hari program dan pastikan QR Code
+            boleh ditunjukkan kepada petugas
+            semasa proses check-in.
+          </p>
+
+        </div>
+
+
+        <div style="
+          text-align:center;
+          margin-top:25px;
+        ">
+
+          <a
+            href="${CONFIG.WHATSAPP_GROUP}"
+            style="
+              display:inline-block;
+              background:#16a34a;
+              color:#ffffff;
+              text-decoration:none;
+              padding:12px 20px;
+              border-radius:8px;
+              font-weight:bold;
+            "
+          >
+            SERTAI GROUP WHATSAPP
+          </a>
+
+        </div>
+
+
+        <p style="
+          margin-top:30px;
+          font-size:13px;
+          color:#666;
+        ">
+          Terima kasih kerana menyertai
+          Program Khitan Perdana Kasih Ukhwah 2026.
+        </p>
+
+
+      </div>
+
+
+      <div style="
+        background:#f8fafc;
+        padding:15px;
+        text-align:center;
+        font-size:12px;
+        color:#64748b;
+      ">
+
+        PROGRAM KHITAN PERDANA KASIH UKHWAH 2026
 
       </div>
 
     </div>
-
-
-    <!-- ==================================================
-         STATUS
-    ================================================== -->
-
-    <div
-      id="status"
-      class="status">
-    </div>
-
-
-    <!-- ==================================================
-         SCANNER
-    ================================================== -->
-
-    <div
-      id="reader">
-    </div>
-
-
-    <!-- ==================================================
-         RESULT
-    ================================================== -->
-
-    <div
-      id="result"
-      class="result">
-
-      <div
-        id="resultTitle"
-        class="result-title">
-      </div>
-
-
-      <div
-        id="resultContent">
-      </div>
-
-    </div>
-
-
-    <!-- ==================================================
-         BUTTONS
-    ================================================== -->
-
-    <button
-      id="scanAgainButton"
-      class="button button-primary"
-      onclick="scanAgain()"
-      style="display:none;">
-
-      📷 SCAN PESERTA SETERUSNYA
-
-    </button>
-
-
-    <button
-      id="backButton"
-      class="button button-secondary"
-      onclick="goBack()">
-
-      ← KEMBALI KE CHECK-IN
-
-    </button>
-
-
-    <!-- ==================================================
-         FOOTER
-    ================================================== -->
-
-    <div class="footer">
-
-      Scanner Kamera KPU 2026<br>
-
-      Program Khitan Perdana Kasih Ukhwah
-
-    </div>
-
 
   </div>
 
-</div>
+  `;
 
 
-<script>
+  MailApp.sendEmail({
 
+    to: data.guardianEmail,
 
-// ======================================================
-// CONFIGURATION
-// ======================================================
+    subject: subject,
 
-/*
-  URL Apps Script akan dihantar oleh CheckIn.html
-  melalui parameter "webApp".
+    htmlBody: htmlBody,
 
-  Contoh:
+    inlineImages: {
 
-  scanner URL:
-  https://username.github.io/kpu2026-scanner/
-  ?webApp=https://script.google.com/...
-  &token=XXXX
+      qrcode: qrBlob
 
-*/
+    }
 
-
-let WEB_APP_URL =
-  "";
-
-
-let SESSION_TOKEN =
-  "";
-
-
-let STAFF_NAME =
-  "";
-
-
-let html5QrCode =
-  null;
-
-
-let scannerRunning =
-  false;
-
-
-let processing =
-  false;
-
-
-// ======================================================
-// ELEMENTS
-// ======================================================
-
-const statusBox =
-  document.getElementById(
-    "status"
-  );
-
-
-const staffNameBox =
-  document.getElementById(
-    "staffName"
-  );
-
-
-const resultBox =
-  document.getElementById(
-    "result"
-  );
-
-
-const resultTitle =
-  document.getElementById(
-    "resultTitle"
-  );
-
-
-const resultContent =
-  document.getElementById(
-    "resultContent"
-  );
-
-
-const scanAgainButton =
-  document.getElementById(
-    "scanAgainButton"
-  );
-
-
-const backButton =
-  document.getElementById(
-    "backButton"
-  );
-
-
-// ======================================================
-// STATUS
-// ======================================================
-
-function showStatus(
-  type,
-  message
-) {
-
-  statusBox.className =
-    "status " + type;
-
-  statusBox.innerHTML =
-    message;
-
-}
-
-
-// ======================================================
-// ESCAPE HTML
-// ======================================================
-
-function escapeHtml(
-  value
-) {
-
-  return String(
-    value == null
-      ? ""
-      : value
-  )
-    .replace(
-      /&/g,
-      "&amp;"
-    )
-    .replace(
-      /</g,
-      "&lt;"
-    )
-    .replace(
-      />/g,
-      "&gt;"
-    )
-    .replace(
-      /"/g,
-      "&quot;"
-    )
-    .replace(
-      /'/g,
-      "&#039;"
-    );
-
-}
-
-
-// ======================================================
-// READ URL PARAMETERS
-// ======================================================
-
-function readParameters() {
-
-  const params =
-    new URLSearchParams(
-      window.location.search
-    );
-
-
- WEB_APP_URL =
-  params.get("systemUrl") ||
-  params.get("webAppUrl") ||
-  params.get("webApp") ||
-  params.get("url") ||
-  "";
-
-
-  SESSION_TOKEN =
-    params.get(
-      "token"
-    ) ||
-    "";
-
-
-  STAFF_NAME =
-    params.get(
-      "name"
-    ) ||
-    sessionStorage.getItem(
-      "KPU_USER_NAME"
-    ) ||
-    "Petugas";
-
-
-  staffNameBox.textContent =
-    STAFF_NAME;
-
-
-  /*
-    Simpan session secara tempatan.
-  */
-
-  if (SESSION_TOKEN) {
-
-    sessionStorage.setItem(
-      "KPU_SESSION_TOKEN",
-      SESSION_TOKEN
-    );
-
-  }
-
-
-  if (WEB_APP_URL) {
-
-    sessionStorage.setItem(
-      "KPU_WEB_APP_URL",
-      WEB_APP_URL
-    );
-
-  }
-
-
-  /*
-    Jika parameter tiada,
-    cuba ambil daripada sessionStorage.
-  */
-
-  if (!WEB_APP_URL) {
-
-    WEB_APP_URL =
-      sessionStorage.getItem(
-        "KPU_WEB_APP_URL"
-      ) ||
-      "";
-
-  }
-
-
-  if (!SESSION_TOKEN) {
-
-    SESSION_TOKEN =
-      sessionStorage.getItem(
-        "KPU_SESSION_TOKEN"
-      ) ||
-      "";
-
-  }
-
-}
-
-
-// ======================================================
-// CHECK PARAMETERS
-// ======================================================
-
-function validateParameters() {
-
-  if (!WEB_APP_URL) {
-
-    showStatus(
-      "error",
-      "❌ URL sistem utama tidak diterima.<br>" +
-      "Sila kembali ke halaman Check-In dan buka scanner semula."
-    );
-
-    return false;
-
-  }
-
-
-  if (!SESSION_TOKEN) {
-
-    showStatus(
-      "error",
-      "❌ Sesi petugas tidak ditemui.<br>" +
-      "Sila login semula."
-    );
-
-    return false;
-
-  }
+  });
 
 
   return true;
@@ -1052,1283 +1413,2023 @@ function validateParameters() {
 }
 
 
-// ======================================================
-// START CAMERA
-// ======================================================
+/* =====================================================
+   ESCAPE HTML
+===================================================== */
 
-async function startScanner() {
-
-  if (processing) {
-
-    return;
-
-  }
-
-
-  if (scannerRunning) {
-
-    return;
-
-  }
-
-
-  /*
-    Pastikan browser menyokong kamera.
-  */
+function escapeHtml(value) {
 
   if (
-    !navigator.mediaDevices ||
-    !navigator.mediaDevices.getUserMedia
+    value === null ||
+    value === undefined
   ) {
 
-    showStatus(
-      "error",
-      "❌ Browser ini tidak menyokong akses kamera.<br>" +
-      "Sila gunakan Safari atau Chrome versi terkini."
-    );
-
-    return;
+    return "";
 
   }
 
+  return String(value)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#039;");
 
-  showStatus(
-    "info",
-    "📷 Memulakan kamera...<br>" +
-    "Sila benarkan akses kamera apabila diminta."
-  );
+}
 
+
+/* =====================================================
+   SUBMIT REGISTRATION
+===================================================== */
+
+function submitRegistration(form) {
 
   try {
 
+    if (!form) {
 
-    /*
-      Kita uji permission kamera dahulu.
-
-      Ini juga memastikan browser benar-benar
-      boleh mengakses kamera sebelum scanner dimulakan.
-    */
-
-    const stream =
-      await navigator.mediaDevices.getUserMedia({
-        video: {
-          facingMode: {
-            ideal: "environment"
-          }
-        },
-        audio: false
-      });
-
-
-    /*
-      Tutup stream ujian.
-      html5-qrcode akan membuka stream sendiri.
-    */
-
-    stream
-      .getTracks()
-      .forEach(
-        function(track) {
-
-          track.stop();
-
-        }
+      throw new Error(
+        "Maklumat pendaftaran tidak diterima."
       );
+
+    }
+
+
+    /* ================================================
+       NORMALIZE INPUT
+    ================================================ */
+
+    const participantName =
+      String(
+        form.participantName || ""
+      ).trim();
+
+
+    const participantIC =
+      normalizeIC(
+        form.participantIC
+      );
+
+
+    const participantAddress =
+      String(
+        form.participantAddress || ""
+      ).trim();
+
+
+    const school =
+      String(
+        form.school || ""
+      ).trim();
+
+
+    const guardianName =
+      String(
+        form.guardianName || ""
+      ).trim();
+
+
+    const guardianIC =
+      normalizeIC(
+        form.guardianIC
+      );
+
+
+    const guardianPhone =
+      String(
+        form.guardianPhone || ""
+      ).trim();
+
+
+    const guardianEmail =
+      String(
+        form.guardianEmail || ""
+      ).trim();
+
+
+    const guardianAddress =
+      String(
+        form.guardianAddress || ""
+      ).trim();
+
+
+    /* ================================================
+       BASIC VALIDATION
+    ================================================ */
+
+    if (!participantName) {
+
+      throw new Error(
+        "Sila masukkan nama peserta."
+      );
+
+    }
+
+
+    if (!participantIC) {
+
+      throw new Error(
+        "Sila masukkan No. Kad Pengenalan peserta."
+      );
+
+    }
+
+
+    if (!participantAddress) {
+
+      throw new Error(
+        "Sila masukkan alamat peserta."
+      );
+
+    }
+
+
+    if (!school) {
+
+      throw new Error(
+        "Sila masukkan nama sekolah."
+      );
+
+    }
+
+
+    if (!guardianName) {
+
+      throw new Error(
+        "Sila masukkan nama penjaga."
+      );
+
+    }
+
+
+    if (!guardianIC) {
+
+      throw new Error(
+        "Sila masukkan No. Kad Pengenalan penjaga."
+      );
+
+    }
+
+
+    if (!guardianPhone) {
+
+      throw new Error(
+        "Sila masukkan No. Telefon penjaga."
+      );
+
+    }
+
+
+    if (!guardianEmail) {
+
+      throw new Error(
+        "Sila masukkan Email penjaga."
+      );
+
+    }
+
+
+    if (!guardianAddress) {
+
+      throw new Error(
+        "Sila masukkan alamat penjaga."
+      );
+
+    }
+
+
+    /* ================================================
+       VALIDATE PARTICIPANT IC
+    ================================================ */
+
+    const participantICValidation =
+      validateIC(participantIC);
+
+
+    if (!participantICValidation.valid) {
+
+      throw new Error(
+        participantICValidation.message
+      );
+
+    }
+
+
+    /* ================================================
+       VALIDATE GUARDIAN IC
+    ================================================ */
+
+    const guardianICValidation =
+      validateIC(guardianIC);
+
+
+    if (!guardianICValidation.valid) {
+
+      throw new Error(
+        "No. Kad Pengenalan penjaga mestilah 12 digit."
+      );
+
+    }
+
+
+    /* ================================================
+       VALIDATE PHONE
+    ================================================ */
+
+    const phoneDigits =
+      guardianPhone.replace(
+        /\D/g,
+        ""
+      );
+
+
+    if (
+      phoneDigits.length < 9 ||
+      phoneDigits.length > 12
+    ) {
+
+      throw new Error(
+        "No. Telefon penjaga tidak sah."
+      );
+
+    }
+
+
+    /* ================================================
+       VALIDATE EMAIL
+    ================================================ */
+
+    const emailRegex =
+      /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+
+    if (
+      !emailRegex.test(
+        guardianEmail
+      )
+    ) {
+
+      throw new Error(
+        "Alamat email penjaga tidak sah."
+      );
+
+    }
+
+
+    /* ================================================
+       EVENT LOCK
+       Elak dua pendaftaran mendapat ID sama
+    ================================================ */
+
+    const lock =
+      LockService.getScriptLock();
+
+
+    lock.waitLock(30000);
+
+
+    try {
+
+      /* ============================================
+         CHECK QUOTA
+      ============================================ */
+
+      const limit =
+        checkRegistrationLimit();
+
+
+      if (limit.full) {
+
+        throw new Error(
+          "PENDAFTARAN TELAH DITUTUP. Kuota peserta telah dipenuhi."
+        );
+
+      }
+
+
+      /* ============================================
+         CHECK DUPLICATE IC
+      ============================================ */
+
+      const duplicate =
+        checkDuplicateIC(
+          participantIC
+        );
+
+
+      if (duplicate.exists) {
+
+        throw new Error(
+          "Peserta ini telah berdaftar dengan ID " +
+          duplicate.id +
+          ". Pendaftaran berganda tidak dibenarkan."
+        );
+
+      }
+
+
+      /* ============================================
+         GET BIRTH DATE
+      ============================================ */
+
+      const birthDate =
+        getBirthDateFromIC(
+          participantIC
+        );
+
+
+      const age =
+        calculateAge(
+          birthDate
+        );
+
+
+      if (
+        age === null ||
+        age < 0
+      ) {
+
+        throw new Error(
+          "Umur peserta tidak dapat ditentukan."
+        );
+
+      }
+
+
+      /* ============================================
+         GENERATE ID
+      ============================================ */
+
+      const registrationID =
+        generateRegistrationID();
+
+
+      /* ============================================
+         SAVE DATA
+      ============================================ */
+
+      const sheet =
+        getRegistrationSheet();
+
+
+      const timestamp =
+        new Date();
+
+
+      sheet.appendRow([
+
+        timestamp,
+
+        registrationID,
+
+        participantName,
+
+        participantIC,
+
+        formatBirthDate(
+          birthDate
+        ),
+
+        age,
+
+        participantAddress,
+
+        school,
+
+        guardianName,
+
+        guardianIC,
+
+        guardianPhone,
+
+        guardianEmail,
+
+        guardianAddress,
+
+        "BERDAFTAR",
+
+        "BELUM CHECK-IN",
+
+        "",
+
+        ""
+
+      ]);
+
+
+      /* ============================================
+         SEND EMAIL
+      ============================================ */
+
+      try {
+
+        sendConfirmationEmail({
+
+          registrationID:
+            registrationID,
+
+          participantName:
+            participantName,
+
+          participantIC:
+            participantIC,
+
+          guardianEmail:
+            guardianEmail
+
+        });
+
+      } catch (emailError) {
+
+        /*
+         * Pendaftaran telah disimpan.
+         * Jika email gagal, jangan batalkan
+         * pendaftaran.
+         */
+
+        console.error(
+          "Email gagal dihantar: " +
+          emailError.message
+        );
+
+      }
+
+
+      /* ============================================
+         RETURN SUCCESS
+      ============================================ */
+
+      return {
+
+        success: true,
+
+        registrationID:
+          registrationID,
+
+        participantName:
+          participantName,
+
+        participantIC:
+          participantIC,
+
+        birthDate:
+          formatBirthDate(
+            birthDate
+          ),
+
+        age:
+          age,
+
+        email:
+          guardianEmail,
+
+        message:
+          "Pendaftaran berjaya!"
+
+      };
+
+
+    } finally {
+
+      lock.releaseLock();
+
+    }
 
 
   } catch (error) {
 
-
     console.error(
-      "Camera permission error:",
       error
     );
 
 
-    let message =
-      "❌ Kamera tidak dapat dibuka.";
+    return {
+
+      success: false,
+
+      message:
+        error.message ||
+        "Pendaftaran gagal. Sila cuba lagi."
+
+    };
+
+  }
+
+}
+
+
+/* =====================================================
+   LOGIN PETUGAS
+===================================================== */
+
+function loginPetugas(
+  username,
+  password
+) {
+
+  try {
+
+    username =
+      String(
+        username || ""
+      ).trim();
+
+    password =
+      String(
+        password || ""
+      );
 
 
     if (
-      error &&
-      error.name ===
-      "NotAllowedError"
+      !username ||
+      !password
     ) {
 
-      message +=
-        "<br><br>" +
-        "Sila tekan <strong>Allow</strong> " +
-        "apabila browser meminta akses kamera.";
+      return {
+        success: false,
+        message:
+          "Sila masukkan username dan password."
+      };
 
     }
 
 
-    else if (
-      error &&
-      error.name ===
-      "NotFoundError"
+    const sheet =
+      getStaffSheet();
+
+
+    const lastRow =
+      sheet.getLastRow();
+
+
+    if (lastRow <= 1) {
+
+      return {
+        success: false,
+        message:
+          "Tiada akaun petugas ditemui."
+      };
+
+    }
+
+
+    const data =
+      sheet
+        .getRange(
+          2,
+          1,
+          lastRow - 1,
+          STAFF_HEADERS.length
+        )
+        .getValues();
+
+
+    const passwordHash =
+      hashPassword(password);
+
+
+    for (
+      let i = 0;
+      i < data.length;
+      i++
     ) {
 
-      message +=
-        "<br><br>" +
-        "Kamera tidak ditemui pada peranti.";
+      const row =
+        data[i];
+
+
+      const name =
+        String(row[0] || "");
+
+
+      const rowUsername =
+        String(row[1] || "");
+
+
+      const rowHash =
+        String(row[2] || "");
+
+
+      const status =
+        String(row[3] || "")
+          .toUpperCase();
+
+
+      const role =
+        String(row[4] || "")
+          .toUpperCase();
+
+
+      if (
+        rowUsername === username &&
+        rowHash === passwordHash
+      ) {
+
+        if (status !== "AKTIF") {
+
+          return {
+            success: false,
+            message:
+              "Akaun petugas tidak aktif."
+          };
+
+        }
+
+
+        /* Generate session token */
+
+        const token =
+          Utilities.getUuid();
+
+
+        const sessionData =
+          JSON.stringify({
+
+            name: name,
+
+            username:
+              rowUsername,
+
+            role: role,
+
+            loginTime:
+              new Date().getTime()
+
+          });
+
+
+        CacheService
+          .getScriptCache()
+          .put(
+            "SESSION_" + token,
+            sessionData,
+            CONFIG.SESSION_DURATION_SECONDS
+          );
+
+
+        return {
+
+          success: true,
+
+          token: token,
+
+          name: name,
+
+          username:
+            rowUsername,
+
+          role: role
+
+        };
+
+      }
 
     }
 
 
-    else if (
-      error &&
-      error.name ===
-      "NotReadableError"
-    ) {
+    return {
 
-      message +=
-        "<br><br>" +
-        "Kamera sedang digunakan oleh aplikasi lain.";
+      success: false,
 
-    }
+      message:
+        "Username atau password tidak betul."
+
+    };
 
 
-    else {
+  } catch (error) {
 
-      message +=
-        "<br><br>" +
-        "Ralat: " +
-        escapeHtml(
-          error &&
-          error.message
-            ? error.message
-            : "Tidak diketahui"
-        );
+    console.error(error);
 
-    }
+    return {
 
+      success: false,
 
-    showStatus(
-      "error",
-      message
-    );
+      message:
+        "Ralat semasa proses login."
+
+    };
+
+  }
+
+}
 
 
-    return;
+/* =====================================================
+   VERIFY SESSION
+===================================================== */
+
+function verifySession(
+  token
+) {
+
+  if (!token) {
+
+    return {
+
+      valid: false,
+
+      message:
+        "Sesi tidak sah."
+
+    };
 
   }
 
 
-  // ====================================================
-  // CREATE SCANNER
-  // ====================================================
+  const cache =
+    CacheService
+      .getScriptCache();
 
-  html5QrCode =
-    new Html5Qrcode(
-      "reader"
+
+  const value =
+    cache.get(
+      "SESSION_" + token
     );
 
 
-  const config = {
+  if (!value) {
 
-    fps: 10,
+    return {
 
-    qrbox: function(
-      width,
-      height
+      valid: false,
+
+      message:
+        "Sesi telah tamat. Sila login semula."
+
+    };
+
+  }
+
+
+  try {
+
+    const session =
+      JSON.parse(value);
+
+
+    return {
+
+      valid: true,
+
+      user: session
+
+    };
+
+
+  } catch (error) {
+
+    return {
+
+      valid: false,
+
+      message:
+        "Sesi tidak sah."
+
+    };
+
+  }
+
+}
+
+
+/* =====================================================
+   LOGOUT
+===================================================== */
+
+function logoutPetugas(
+  token
+) {
+
+  if (token) {
+
+    CacheService
+      .getScriptCache()
+      .remove(
+        "SESSION_" + token
+      );
+
+  }
+
+
+  return {
+    success: true
+  };
+
+}
+
+
+/* =====================================================
+   REQUIRE AUTHENTICATION
+===================================================== */
+
+function requireAuth(
+  token,
+  allowedRoles
+) {
+
+  const session =
+    verifySession(token);
+
+
+  if (!session.valid) {
+
+    throw new Error(
+      session.message ||
+      "Akses tidak dibenarkan."
+    );
+
+  }
+
+
+  const role =
+    session.user.role;
+
+
+  if (
+    allowedRoles &&
+    allowedRoles.length > 0 &&
+    allowedRoles.indexOf(role) === -1
+  ) {
+
+    throw new Error(
+      "Anda tidak mempunyai kebenaran untuk fungsi ini."
+    );
+
+  }
+
+
+  return session.user;
+
+}
+
+
+/* =====================================================
+   PARSE QR CODE
+===================================================== */
+
+function parseQRData(
+  qrText
+) {
+
+  if (!qrText) {
+
+    return null;
+
+  }
+
+
+  const text =
+    String(qrText)
+      .trim();
+
+
+  /* Cuba JSON */
+
+  try {
+
+    const data =
+      JSON.parse(text);
+
+
+    if (data.id) {
+
+      return {
+
+        id:
+          String(data.id)
+            .trim(),
+
+        name:
+          data.name
+            ? String(data.name).trim()
+            : "",
+
+        ic:
+          data.ic
+            ? normalizeIC(data.ic)
+            : ""
+
+      };
+
+    }
+
+  } catch (error) {
+
+    /* Bukan JSON */
+  }
+
+
+  /* Jika QR hanya mengandungi ID */
+
+  if (
+    /^KPU2026-\d{4}$/.test(text)
+  ) {
+
+    return {
+
+      id: text,
+
+      name: "",
+
+      ic: ""
+
+    };
+
+  }
+
+
+  return null;
+
+}
+
+
+/* =====================================================
+   FIND PARTICIPANT BY ID
+===================================================== */
+
+function getParticipantByIDInternal(
+  registrationID
+) {
+
+  const sheet =
+    getRegistrationSheet();
+
+
+  const lastRow =
+    sheet.getLastRow();
+
+
+  if (lastRow <= 1) {
+
+    return null;
+
+  }
+
+
+  const data =
+    sheet
+      .getRange(
+        2,
+        1,
+        lastRow - 1,
+        REGISTRATION_HEADERS.length
+      )
+      .getValues();
+
+
+  for (
+    let i = 0;
+    i < data.length;
+    i++
+  ) {
+
+    const row =
+      data[i];
+
+
+    if (
+      String(row[1]) ===
+      String(registrationID)
     ) {
 
-      const size =
-        Math.min(
-          Math.floor(
-            width * 0.75
-          ),
-          280
+      return {
+
+        rowNumber:
+          i + 2,
+
+        timestamp:
+          row[0],
+
+        registrationID:
+          row[1],
+
+        participantName:
+          row[2],
+
+        participantIC:
+          row[3],
+
+        birthDate:
+          row[4],
+
+        age:
+          row[5],
+
+        participantAddress:
+          row[6],
+
+        school:
+          row[7],
+
+        guardianName:
+          row[8],
+
+        guardianIC:
+          row[9],
+
+        guardianPhone:
+          row[10],
+
+        guardianEmail:
+          row[11],
+
+        guardianAddress:
+          row[12],
+
+        registrationStatus:
+          row[13],
+
+        checkInStatus:
+          row[14],
+
+        checkInTime:
+          row[15],
+
+        checkInStaff:
+          row[16]
+
+      };
+
+    }
+
+  }
+
+
+  return null;
+
+}
+
+
+/* =====================================================
+   VERIFY QR CODE
+===================================================== */
+
+function verifyQRCode(
+  token,
+  qrText
+) {
+
+  try {
+
+    const user =
+      requireAuth(
+        token,
+        ["ADMIN", "PETUGAS"]
+      );
+
+
+    const qr =
+      parseQRData(
+        qrText
+      );
+
+
+    if (!qr) {
+
+      return {
+
+        success: false,
+
+        status: "INVALID",
+
+        message:
+          "QR CODE TIDAK SAH"
+
+      };
+
+    }
+
+
+    const participant =
+      getParticipantByIDInternal(
+        qr.id
+      );
+
+
+    if (!participant) {
+
+      return {
+
+        success: false,
+
+        status: "INVALID",
+
+        message:
+          "QR CODE TIDAK SAH"
+
+      };
+
+    }
+
+
+    /*
+     * Jika QR mempunyai IC,
+     * semak IC juga.
+     */
+
+    if (
+      qr.ic &&
+      normalizeIC(
+        participant.participantIC
+      ) !== qr.ic
+    ) {
+
+      return {
+
+        success: false,
+
+        status: "INVALID",
+
+        message:
+          "Maklumat QR CODE tidak sepadan."
+
+      };
+
+    }
+
+
+    if (
+      participant.checkInStatus ===
+      "SUDAH CHECK-IN"
+    ) {
+
+      return {
+
+        success: true,
+
+        status: "ALREADY",
+
+        message:
+          "PESERTA SUDAH CHECK-IN",
+
+        participant: {
+
+          registrationID:
+            participant.registrationID,
+
+          participantName:
+            participant.participantName,
+
+          participantIC:
+            participant.participantIC,
+
+          age:
+            participant.age,
+
+          checkInTime:
+            participant.checkInTime,
+
+          checkInStaff:
+            participant.checkInStaff
+
+        },
+
+        staff:
+          user.name
+
+      };
+
+    }
+
+
+    return {
+
+      success: true,
+
+      status: "VALID",
+
+      message:
+        "QR CODE SAH",
+
+      participant: {
+
+        registrationID:
+          participant.registrationID,
+
+        participantName:
+          participant.participantName,
+
+        participantIC:
+          participant.participantIC,
+
+        age:
+          participant.age
+
+      },
+
+      staff:
+        user.name
+
+    };
+
+
+  } catch (error) {
+
+    return {
+
+      success: false,
+
+      status: "ERROR",
+
+      message:
+        error.message ||
+        "Ralat semasa semakan QR."
+
+    };
+
+  }
+
+}
+
+
+/* =====================================================
+   PROCESS CHECK-IN
+===================================================== */
+
+function processCheckIn(
+  token,
+  registrationID
+) {
+
+  try {
+
+    const user =
+      requireAuth(
+        token,
+        ["ADMIN", "PETUGAS"]
+      );
+
+
+    if (!registrationID) {
+
+      throw new Error(
+        "ID Pendaftaran tidak diterima."
+      );
+
+    }
+
+
+    const lock =
+      LockService.getScriptLock();
+
+
+    lock.waitLock(30000);
+
+
+    try {
+
+      const participant =
+        getParticipantByIDInternal(
+          registrationID
+        );
+
+
+      if (!participant) {
+
+        return {
+
+          success: false,
+
+          status: "INVALID",
+
+          message:
+            "Peserta tidak ditemui."
+
+        };
+
+      }
+
+
+      if (
+        participant.checkInStatus ===
+        "SUDAH CHECK-IN"
+      ) {
+
+        return {
+
+          success: false,
+
+          status: "ALREADY",
+
+          message:
+            "PESERTA SUDAH CHECK-IN",
+
+          participant: {
+
+            registrationID:
+              participant.registrationID,
+
+            participantName:
+              participant.participantName,
+
+            participantIC:
+              participant.participantIC,
+
+            checkInTime:
+              participant.checkInTime,
+
+            checkInStaff:
+              participant.checkInStaff
+
+          }
+
+        };
+
+      }
+
+
+      const sheet =
+        getRegistrationSheet();
+
+
+      const now =
+        new Date();
+
+
+      sheet
+        .getRange(
+          participant.rowNumber,
+          15
+        )
+        .setValue(
+          "SUDAH CHECK-IN"
+        );
+
+
+      sheet
+        .getRange(
+          participant.rowNumber,
+          16
+        )
+        .setValue(
+          now
+        );
+
+
+      sheet
+        .getRange(
+          participant.rowNumber,
+          17
+        )
+        .setValue(
+          user.name
         );
 
 
       return {
-        width: size,
-        height: size
+
+        success: true,
+
+        status: "CHECKED_IN",
+
+        message:
+          "CHECK-IN BERJAYA",
+
+        participant: {
+
+          registrationID:
+            participant.registrationID,
+
+          participantName:
+            participant.participantName,
+
+          participantIC:
+            participant.participantIC,
+
+          age:
+            participant.age,
+
+          checkInTime:
+            now,
+
+          checkInStaff:
+            user.name
+
+        }
+
       };
 
-    },
 
-    aspectRatio: 1.0,
+    } finally {
 
-    rememberLastUsedCamera: true
+      lock.releaseLock();
 
-  };
-
-
-  try {
-
-    await html5QrCode.start(
-
-      {
-        facingMode:
-          "environment"
-      },
-
-      config,
-
-      onScanSuccess,
-
-      onScanFailure
-
-    );
-
-
-    scannerRunning =
-      true;
-
-
-    showStatus(
-      "info",
-      "📷 <strong>Kamera aktif</strong><br>" +
-      "Arahkan kamera kepada QR Code peserta."
-    );
+    }
 
 
   } catch (error) {
 
+    return {
 
-    console.error(
-      "Scanner start error:",
-      error
-    );
+      success: false,
 
+      status: "ERROR",
 
-    scannerRunning =
-      false;
-
-
-    showStatus(
-      "error",
-      "❌ Scanner tidak dapat dimulakan.<br><br>" +
-      escapeHtml(
-        error &&
-        error.message
-          ? error.message
-          : "Ralat tidak diketahui."
-      )
-    );
-
-  }
-
-}
-
-
-// ======================================================
-// SCAN SUCCESS
-// ======================================================
-
-async function onScanSuccess(
-  decodedText,
-  decodedResult
-) {
-
-  if (processing) {
-
-    return;
-
-  }
-
-
-  processing =
-    true;
-
-
-  console.log(
-    "QR:",
-    decodedText
-  );
-
-
-  await stopScanner();
-
-
-  showStatus(
-    "info",
-    "⏳ QR Code dikesan.<br>" +
-    "Sedang menyemak peserta..."
-  );
-
-
-  /*
-    Untuk versi ini kita gunakan JSONP.
-
-    Sebab scanner berada di GitHub Pages
-    manakala backend berada di Google Apps Script.
-
-    Browser tidak membenarkan fetch biasa
-    jika server tidak menyediakan CORS.
-
-    JSONP menggunakan <script> dan tidak
-    memerlukan CORS.
-  */
-
-  verifyQRCodeJSONP(
-    decodedText
-  );
-
-}
-
-
-// ======================================================
-// SCAN FAILURE
-// ======================================================
-
-function onScanFailure(
-  errorMessage
-) {
-
-  /*
-    Jangan paparkan setiap kegagalan scan.
-    html5-qrcode akan memanggil fungsi ini
-    berkali-kali ketika kamera sedang mencari QR.
-  */
-
-}
-
-
-// ======================================================
-// VERIFY QR VIA JSONP
-// ======================================================
-
-function verifyQRCodeJSONP(
-  qrText
-) {
-
-  if (!WEB_APP_URL) {
-
-    showStatus(
-      "error",
-      "❌ URL Web App tidak tersedia."
-    );
-
-
-    processing =
-      false;
-
-    return;
-
-  }
-
-
-  /*
-    Callback unik.
-  */
-
-  const callbackName =
-    "kpuQRCallback_" +
-    Date.now();
-
-
-  /*
-    Fungsi callback global.
-  */
-
-  window[callbackName] =
-    function(response) {
-
-      try {
-
-        handleVerifyResponse(
-          response,
-          qrText
-        );
-
-      }
-
-      finally {
-
-        cleanupJSONP(
-          script,
-          callbackName
-        );
-
-      }
+      message:
+        error.message ||
+        "Check-in gagal."
 
     };
 
-
-  /*
-    Bina URL.
-
-    Endpoint ini akan kita sambungkan
-    kepada Code.gs.
-  */
-
-  const url =
-    WEB_APP_URL +
-    (
-      WEB_APP_URL.indexOf("?") >= 0
-        ? "&"
-        : "?"
-    ) +
-    "api=verify" +
-    "&token=" +
-    encodeURIComponent(
-      SESSION_TOKEN
-    ) +
-    "&qr=" +
-    encodeURIComponent(
-      qrText
-    ) +
-    "&callback=" +
-    encodeURIComponent(
-      callbackName
-    );
-
-
-  const script =
-    document.createElement(
-      "script"
-    );
-
-
-  script.src =
-    url;
-
-
-  script.async =
-    true;
-
-
-  script.onerror =
-    function() {
-
-      showStatus(
-        "error",
-        "❌ Tidak dapat menghubungi sistem utama.<br>" +
-        "Sila cuba scan semula."
-      );
-
-
-      processing =
-        false;
-
-
-      cleanupJSONP(
-        script,
-        callbackName
-      );
-
-    };
-
-
-  document
-    .body
-    .appendChild(
-      script
-    );
-
+  }
 
 }
 
 
-// ======================================================
-// CLEANUP JSONP
-// ======================================================
+/* =====================================================
+   GET DASHBOARD DATA
+===================================================== */
 
-function cleanupJSONP(
-  script,
-  callbackName
+function getDashboardData(
+  token
 ) {
 
   try {
 
-    if (
-      script &&
-      script.parentNode
-    ) {
-
-      script
-        .parentNode
-        .removeChild(
-          script
-        );
-
-    }
-
-  } catch (e) {}
-
-
-  try {
-
-    delete window[
-      callbackName
-    ];
-
-  } catch (e) {
-
-    window[
-      callbackName
-    ] = undefined;
-
-  }
-
-}
-
-
-// ======================================================
-// HANDLE VERIFY RESPONSE
-// ======================================================
-
-function handleVerifyResponse(
-  response,
-  qrText
-) {
-
-  console.log(
-    "Verify response:",
-    response
-  );
-
-
-  if (!response) {
-
-    showStatus(
-      "error",
-      "❌ Sistem tidak memberikan respons."
+    requireAuth(
+      token,
+      ["ADMIN"]
     );
 
 
-    processing =
-      false;
+    const sheet =
+      getRegistrationSheet();
 
-    return;
 
-  }
+    const lastRow =
+      sheet.getLastRow();
 
 
-  if (
-    response.success === false ||
-    response.valid === false
-  ) {
+    let participants = [];
 
-    showInvalidResult(
-      response
-    );
 
+    if (lastRow > 1) {
 
-    return;
+      const data =
+        sheet
+          .getRange(
+            2,
+            1,
+            lastRow - 1,
+            REGISTRATION_HEADERS.length
+          )
+          .getValues();
 
-  }
 
+      participants =
+        data.map(function(row) {
 
-  /*
-    Jika QR sah,
-    kita teruskan kepada check-in.
-  */
+          return {
 
-  const participant =
-    response.participant ||
-    response.data ||
-    response;
+            registrationID:
+              row[1],
 
+            participantName:
+              row[2],
 
-  const registrationID =
-    participant.registrationID ||
-    participant.id ||
-    participant.ID ||
-    participant[
-      "ID Pendaftaran"
-    ] ||
-    "";
+            participantIC:
+              row[3],
 
+            birthDate:
+              row[4],
 
-  if (!registrationID) {
+            age:
+              row[5],
 
-    showStatus(
-      "error",
-      "❌ QR sah tetapi ID Pendaftaran tidak ditemui."
-    );
+            school:
+              row[7],
 
+            guardianName:
+              row[8],
 
-    processing =
-      false;
+            guardianPhone:
+              row[10],
 
-    return;
+            guardianEmail:
+              row[11],
 
-  }
+            registrationStatus:
+              row[13],
 
+            checkInStatus:
+              row[14],
 
-  processCheckInJSONP(
-    registrationID,
-    participant
-  );
+            checkInTime:
+              row[15],
 
-}
+            checkInStaff:
+              row[16]
 
+          };
 
-// ======================================================
-// PROCESS CHECK-IN VIA JSONP
-// ======================================================
-
-function processCheckInJSONP(
-  registrationID,
-  participant
-) {
-
-  showStatus(
-    "info",
-    "⏳ Peserta sah.<br>" +
-    "Sedang merekodkan check-in..."
-  );
-
-
-  const callbackName =
-    "kpuCheckinCallback_" +
-    Date.now();
-
-
-  let script =
-    null;
-
-
-  window[callbackName] =
-    function(response) {
-
-      try {
-
-        handleCheckInResponse(
-          response,
-          participant
-        );
-
-      }
-
-      finally {
-
-        cleanupJSONP(
-          script,
-          callbackName
-        );
-
-      }
-
-    };
-
-
-  const url =
-    WEB_APP_URL +
-    (
-      WEB_APP_URL.indexOf("?") >= 0
-        ? "&"
-        : "?"
-    ) +
-    "api=checkin" +
-    "&token=" +
-    encodeURIComponent(
-      SESSION_TOKEN
-    ) +
-    "&registrationID=" +
-    encodeURIComponent(
-      registrationID
-    ) +
-    "&staff=" +
-    encodeURIComponent(
-      STAFF_NAME
-    ) +
-    "&callback=" +
-    encodeURIComponent(
-      callbackName
-    );
-
-
-  script =
-    document.createElement(
-      "script"
-    );
-
-
-  script.src =
-    url;
-
-
-  script.async =
-    true;
-
-
-  script.onerror =
-    function() {
-
-      showStatus(
-        "error",
-        "❌ Tidak dapat merekodkan check-in.<br>" +
-        "Sila cuba semula."
-      );
-
-
-      processing =
-        false;
-
-
-      cleanupJSONP(
-        script,
-        callbackName
-      );
-
-    };
-
-
-  document
-    .body
-    .appendChild(
-      script
-    );
-
-}
-
-
-// ======================================================
-// HANDLE CHECK-IN RESPONSE
-// ======================================================
-
-function handleCheckInResponse(
-  response,
-  participant
-) {
-
-  console.log(
-    "Check-in response:",
-    response
-  );
-
-
-  if (!response) {
-
-    showStatus(
-      "error",
-      "❌ Sistem tidak memberikan respons."
-    );
-
-
-    processing =
-      false;
-
-    return;
-
-  }
-
-
-  /*
-    PESERTA SUDAH CHECK-IN
-  */
-
-  if (
-    response.alreadyCheckedIn === true ||
-    response.status ===
-      "ALREADY_CHECKED_IN"
-  ) {
-
-    showAlreadyCheckedIn(
-      response,
-      participant
-    );
-
-
-    return;
-
-  }
-
-
-  /*
-    CHECK-IN BERJAYA
-  */
-
-  if (
-    response.success === true ||
-    response.valid === true ||
-    response.status ===
-      "SUCCESS"
-  ) {
-
-    showSuccess(
-      response,
-      participant
-    );
-
-
-    return;
-
-  }
-
-
-  /*
-    GAGAL
-  */
-
-  showStatus(
-    "error",
-    "❌ " +
-    escapeHtml(
-      response.message ||
-      "Check-in gagal."
-    )
-  );
-
-
-  processing =
-    false;
-
-}
-
-
-// ======================================================
-// INVALID QR
-// ======================================================
-
-function showInvalidResult(
-  response
-) {
-
-  resultBox.style.display =
-    "block";
-
-
-  resultTitle.textContent =
-    "❌ QR CODE TIDAK SAH";
-
-
-  resultTitle.style.color =
-    "#991b1b";
-
-
-  resultContent.innerHTML =
-    "<div style='text-align:center;color:#6b7280;'>" +
-    escapeHtml(
-      response.message ||
-      "QR Code tidak dikenali oleh sistem."
-    ) +
-    "</div>";
-
-
-  showStatus(
-    "error",
-    "❌ QR Code tidak sah."
-  );
-
-
-  scanAgainButton.style.display =
-    "block";
-
-
-  processing =
-    false;
-
-}
-
-
-// ======================================================
-// ALREADY CHECKED IN
-// ======================================================
-
-function showAlreadyCheckedIn(
-  response,
-  participant
-) {
-
-  resultBox.style.display =
-    "block";
-
-
-  resultTitle.textContent =
-    "⚠️ PESERTA SUDAH CHECK-IN";
-
-
-  resultTitle.style.color =
-    "#92400e";
-
-
-  const name =
-    participant &&
-    (
-      participant.name ||
-      participant.nama ||
-      participant[
-        "Nama Peserta"
-      ]
-    );
-
-
-  const id =
-    participant &&
-    (
-      participant.registrationID ||
-      participant.id ||
-      participant[
-        "ID Pendaftaran"
-      ]
-    );
-
-
-  resultContent.innerHTML =
-
-    makeResultRow(
-      "Nama Peserta",
-      name
-    ) +
-
-    makeResultRow(
-      "ID Pendaftaran",
-      id
-    ) +
-
-    makeResultRow(
-      "Status",
-      "SUDAH CHECK-IN"
-    );
-
-
-  showStatus(
-    "warning",
-    "⚠️ Peserta ini telah membuat check-in sebelum ini."
-  );
-
-
-  scanAgainButton.style.display =
-    "block";
-
-
-  processing =
-    false;
-
-}
-
-
-// ======================================================
-// SUCCESS
-// ======================================================
-
-function showSuccess(
-  response,
-  participant
-) {
-
-  resultBox.style.display =
-    "block";
-
-
-  resultTitle.textContent =
-    "✅ CHECK-IN BERJAYA";
-
-
-  resultTitle.style.color =
-    "#065f46";
-
-
-  const name =
-    participant &&
-    (
-      participant.name ||
-      participant.nama ||
-      participant[
-        "Nama Peserta"
-      ]
-    );
-
-
-  const id =
-    participant &&
-    (
-      participant.registrationID ||
-      participant.id ||
-      participant[
-        "ID Pendaftaran"
-      ]
-    );
-
-
-  const time =
-    response.time ||
-    response.checkInTime ||
-    response.timestamp ||
-    new Date()
-      .toLocaleString(
-        "ms-MY"
-      );
-
-
-  resultContent.innerHTML =
-
-    makeResultRow(
-      "Nama Peserta",
-      name
-    ) +
-
-    makeResultRow(
-      "ID Pendaftaran",
-      id
-    ) +
-
-    makeResultRow(
-      "Status",
-      "CHECK-IN BERJAYA"
-    ) +
-
-    makeResultRow(
-      "Masa",
-      time
-    ) +
-
-    makeResultRow(
-      "Petugas",
-      STAFF_NAME
-    );
-
-
-  showStatus(
-    "success",
-    "✅ <strong>CHECK-IN BERJAYA</strong><br>" +
-    "Peserta telah direkodkan dalam sistem."
-  );
-
-
-  scanAgainButton.style.display =
-    "block";
-
-
-  processing =
-    false;
-
-}
-
-
-// ======================================================
-// RESULT ROW
-// ======================================================
-
-function makeResultRow(
-  label,
-  value
-) {
-
-  return (
-
-    "<div class='result-row'>" +
-
-      "<div class='result-label'>" +
-
-        escapeHtml(
-          label
-        ) +
-
-      "</div>" +
-
-      "<div class='result-value'>" +
-
-        escapeHtml(
-          value ||
-          "-"
-        ) +
-
-      "</div>" +
-
-    "</div>"
-
-  );
-
-}
-
-
-// ======================================================
-// STOP SCANNER
-// ======================================================
-
-async function stopScanner() {
-
-  if (
-    !html5QrCode ||
-    !scannerRunning
-  ) {
-
-    return;
-
-  }
-
-
-  try {
-
-    await html5QrCode.stop();
-
-  }
-
-  catch (error) {
-
-    console.warn(
-      "Scanner stop:",
-      error
-    );
-
-  }
-
-
-  scannerRunning =
-    false;
-
-}
-
-
-// ======================================================
-// SCAN AGAIN
-// ======================================================
-
-async function scanAgain() {
-
-  resultBox.style.display =
-    "none";
-
-
-  scanAgainButton.style.display =
-    "none";
-
-
-  processing =
-    false;
-
-
-  showStatus(
-    "info",
-    "📷 Bersedia untuk scan peserta seterusnya..."
-  );
-
-
-  /*
-    Buang scanner lama.
-  */
-
-  try {
-
-    if (html5QrCode) {
-
-      await html5QrCode.clear();
-
-    }
-
-  } catch (e) {}
-
-
-  html5QrCode =
-    null;
-
-
-  /*
-    Bersihkan container.
-  */
-
-  document
-    .getElementById(
-      "reader"
-    )
-    .innerHTML =
-    "";
-
-
-  startScanner();
-
-}
-
-
-// ======================================================
-// BACK TO CHECK-IN
-// ======================================================
-
-function goBack() {
-
-  /*
-    Kita kembali ke halaman Apps Script.
-  */
-
-  if (!WEB_APP_URL) {
-
-    window.history.back();
-
-    return;
-
-  }
-
-
-  const separator =
-    WEB_APP_URL.indexOf("?") >= 0
-      ? "&"
-      : "?";
-
-
-  const url =
-    WEB_APP_URL +
-    separator +
-    "page=checkin" +
-    "&token=" +
-    encodeURIComponent(
-      SESSION_TOKEN
-    );
-
-
-  window.location.href =
-    url;
-
-}
-
-
-// ======================================================
-// PAGE LOAD
-// ======================================================
-
-window.addEventListener(
-  "load",
-  function() {
-
-    readParameters();
-
-
-    if (
-      !validateParameters()
-    ) {
-
-      return;
+        });
 
     }
 
 
-    /*
-      Beri sedikit masa kepada
-      browser sebelum meminta permission kamera.
-    */
+    const total =
+      participants.length;
 
-    setTimeout(
-      function() {
 
-        startScanner();
+    const checkedIn =
+      participants.filter(
+        function(item) {
+
+          return item.checkInStatus ===
+            "SUDAH CHECK-IN";
+
+        }
+      ).length;
+
+
+    const notCheckedIn =
+      total - checkedIn;
+
+
+    const attendancePercentage =
+      total > 0
+        ? Math.round(
+            (
+              checkedIn /
+              total
+            ) * 100
+          )
+        : 0;
+
+
+    return {
+
+      success: true,
+
+      stats: {
+
+        total:
+          total,
+
+        maximum:
+          CONFIG.MAX_REGISTRATION,
+
+        remaining:
+          Math.max(
+            0,
+            CONFIG.MAX_REGISTRATION - total
+          ),
+
+        checkedIn:
+          checkedIn,
+
+        notCheckedIn:
+          notCheckedIn,
+
+        attendancePercentage:
+          attendancePercentage
 
       },
-      500
+
+      participants:
+        participants
+
+    };
+
+
+  } catch (error) {
+
+    return {
+
+      success: false,
+
+      message:
+        error.message ||
+        "Dashboard gagal dimuat."
+
+    };
+
+  }
+
+}
+
+
+/* =====================================================
+   GET PARTICIPANTS
+===================================================== */
+
+function getParticipants(
+  token
+) {
+
+  try {
+
+    requireAuth(
+      token,
+      ["ADMIN"]
+    );
+
+
+    const result =
+      getDashboardData(
+        token
+      );
+
+
+    if (!result.success) {
+
+      return result;
+
+    }
+
+
+    return {
+
+      success: true,
+
+      participants:
+        result.participants
+
+    };
+
+
+  } catch (error) {
+
+    return {
+
+      success: false,
+
+      message:
+        error.message
+
+    };
+
+  }
+
+}
+
+
+/* =====================================================
+   GET PARTICIPANT BY ID
+===================================================== */
+
+function getParticipantByID(
+  token,
+  registrationID
+) {
+
+  try {
+
+    requireAuth(
+      token,
+      ["ADMIN"]
+    );
+
+
+    const participant =
+      getParticipantByIDInternal(
+        registrationID
+      );
+
+
+    if (!participant) {
+
+      return {
+
+        success: false,
+
+        message:
+          "Peserta tidak ditemui."
+
+      };
+
+    }
+
+
+    return {
+
+      success: true,
+
+      participant:
+        participant
+
+    };
+
+
+  } catch (error) {
+
+    return {
+
+      success: false,
+
+      message:
+        error.message
+
+    };
+
+  }
+
+}
+
+
+/* =====================================================
+   GET SYSTEM STATUS
+===================================================== */
+
+function getSystemStatus() {
+
+  try {
+
+    const limit =
+      checkRegistrationLimit();
+
+
+    return {
+
+      success: true,
+
+      eventName:
+        CONFIG.EVENT_NAME,
+
+      eventDate:
+        CONFIG.EVENT_DATE,
+
+      eventTime:
+        CONFIG.EVENT_TIME,
+
+      eventVenue:
+        CONFIG.EVENT_VENUE,
+
+      total:
+        limit.total,
+
+      maximum:
+        limit.maximum,
+
+      remaining:
+        limit.remaining,
+
+      full:
+        limit.full
+
+    };
+
+
+  } catch (error) {
+
+    return {
+
+      success: false,
+
+      message:
+        error.message
+
+    };
+
+  }
+
+}
+
+
+/* =====================================================
+   GET REGISTRATION SUMMARY
+===================================================== */
+
+function getRegistrationSummary() {
+
+  const result =
+    getSystemStatus();
+
+
+  return result;
+
+}
+
+
+/* =====================================================
+   TEST EMAIL
+===================================================== */
+
+function TEST_EMAIL(email) {
+
+  if (!email) {
+
+    throw new Error(
+      "Masukkan email sebagai parameter."
     );
 
   }
-);
 
 
-// ======================================================
-// PAGE HIDDEN
-// ======================================================
+  const testID =
+    "KPU2026-TEST";
 
-document.addEventListener(
-  "visibilitychange",
-  function() {
+
+  const blob =
+    generateQRCode(
+      testID,
+      "TEST PESERTA",
+      "000000000000"
+    );
+
+
+  MailApp.sendEmail({
+
+    to: email,
+
+    subject:
+      "TEST - " +
+      CONFIG.EVENT_NAME,
+
+    htmlBody: `
+
+      <h2>
+        ${CONFIG.EVENT_NAME}
+      </h2>
+
+      <p>
+        Ini adalah email ujian sistem.
+      </p>
+
+      <p>
+        ID:
+        <strong>
+          ${testID}
+        </strong>
+      </p>
+
+      <img
+        src="cid:qrcode"
+        width="300"
+      >
+
+    `,
+
+    inlineImages: {
+
+      qrcode:
+        blob
+
+    }
+
+  });
+
+
+  return "Email ujian berjaya dihantar.";
+
+}
+
+
+/* =====================================================
+   TEST IC
+===================================================== */
+
+function TEST_IC(ic) {
+
+  const normalized =
+    normalizeIC(ic);
+
+
+  const birthDate =
+    getBirthDateFromIC(
+      normalized
+    );
+
+
+  const age =
+    calculateAge(
+      birthDate
+    );
+
+
+  return {
+
+    ic:
+      normalized,
+
+    birthDate:
+      formatBirthDate(
+        birthDate
+      ),
+
+    age:
+      age
+
+  };
+
+}
+
+
+/* =====================================================
+   TEST QR
+===================================================== */
+
+function TEST_QR() {
+
+  const blob =
+    generateQRCode(
+      "KPU2026-0001",
+      "TEST PESERTA",
+      "010101030001"
+    );
+
+
+  const file =
+    DriveApp
+      .createFile(
+        blob
+      );
+
+
+  return {
+
+    fileName:
+      file.getName(),
+
+    fileUrl:
+      file.getUrl()
+
+  };
+
+}
+
+/* =====================================================
+   RESET ADMIN PASSWORD
+===================================================== */
+
+function RESET_ADMIN_PASSWORD() {
+
+  const sheet = getStaffSheet();
+
+  const lastRow = sheet.getLastRow();
+
+  if (lastRow <= 1) {
+
+    throw new Error(
+      "Tiada akaun petugas ditemui."
+    );
+
+  }
+
+  const username = "admin";
+  const newPassword = "KPUadmin2026";
+
+  const data = sheet
+    .getRange(
+      2,
+      1,
+      lastRow - 1,
+      STAFF_HEADERS.length
+    )
+    .getValues();
+
+  for (let i = 0; i < data.length; i++) {
+
+    const rowUsername =
+      String(data[i][1] || "").trim();
 
     if (
-      document.hidden
+      rowUsername.toLowerCase() ===
+      username.toLowerCase()
     ) {
 
-      stopScanner();
+      const rowNumber = i + 2;
+
+      sheet
+        .getRange(rowNumber, 2)
+        .setValue(username);
+
+      sheet
+        .getRange(rowNumber, 3)
+        .setValue(
+          hashPassword(newPassword)
+        );
+
+      sheet
+        .getRange(rowNumber, 4)
+        .setValue("AKTIF");
+
+      sheet
+        .getRange(rowNumber, 5)
+        .setValue("ADMIN");
+
+      return {
+
+        success: true,
+
+        message:
+          "Password ADMIN berjaya ditetapkan.",
+
+        username:
+          username,
+
+        password:
+          newPassword
+
+      };
 
     }
 
   }
-);
 
+  throw new Error(
+    "Username admin tidak ditemui."
+  );
 
-</script>
-
-</body>
-
-</html>
+}

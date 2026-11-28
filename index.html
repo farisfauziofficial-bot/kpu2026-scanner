@@ -948,7 +948,12 @@ function readParameters() {
     "";
 
 
-  if (!WEB_APP_URL && window.location.hash) {
+  // Baca HASH secara berasingan.
+  // Token sengaja dihantar melalui hash supaya tidak muncul
+  // sebagai query parameter server. Jangan hanya baca hash
+  // apabila WEB_APP_URL tiada kerana URL scanner memang
+  // menghantar WEB_APP_URL melalui query dan token melalui hash.
+  if (window.location.hash) {
 
     try {
 
@@ -957,12 +962,16 @@ function readParameters() {
           window.location.hash.substring(1)
         );
 
-      WEB_APP_URL =
-        hashParams.get("systemUrl") ||
-        hashParams.get("webAppUrl") ||
-        hashParams.get("webApp") ||
-        hashParams.get("url") ||
-        "";
+      if (!WEB_APP_URL) {
+
+        WEB_APP_URL =
+          hashParams.get("systemUrl") ||
+          hashParams.get("webAppUrl") ||
+          hashParams.get("webApp") ||
+          hashParams.get("url") ||
+          "";
+
+      }
 
       if (!SESSION_TOKEN) {
 
@@ -972,7 +981,11 @@ function readParameters() {
 
       }
 
-    } catch (e) {}
+    } catch (e) {
+
+      console.error("Gagal membaca URL hash:", e);
+
+    }
 
   }
 

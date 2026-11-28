@@ -703,6 +703,20 @@
 
 
     <!-- ==================================================
+         CAMERA CONTROL
+    ================================================== -->
+
+    <button
+      id="startCameraButton"
+      class="button button-primary"
+      onclick="startScanner()">
+
+      📷 MULAKAN KAMERA
+
+    </button>
+
+
+    <!-- ==================================================
          SCANNER
     ================================================== -->
 
@@ -863,6 +877,12 @@ const scanAgainButton =
 const backButton =
   document.getElementById(
     "backButton"
+  );
+
+
+const startCameraButton =
+  document.getElementById(
+    "startCameraButton"
   );
 
 
@@ -1179,226 +1199,126 @@ function pingServer() {
 
 async function startScanner() {
 
-  if (processing) {
-
+  if (processing || scannerRunning) {
     return;
-
   }
 
-
-  if (scannerRunning) {
-
-    return;
-
-  }
-
-
-  /*
-    Pastikan browser menyokong kamera.
-  */
-
-  if (
-    !navigator.mediaDevices ||
-    !navigator.mediaDevices.getUserMedia
-  ) {
-
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
     showStatus(
       "error",
-      "❌ Browser ini tidak menyokong akses kamera.<br>" +
+      "❌ Browser ini tidak menyokong akses kamera.<br><br>" +
       "Sila gunakan Safari atau Chrome versi terkini."
     );
-
     return;
-
   }
 
+  if (startCameraButton) {
+    startCameraButton.disabled = true;
+    startCameraButton.innerHTML = "⏳ MEMBUKA KAMERA...";
+  }
 
   showStatus(
     "info",
-    "📷 Memulakan kamera...<br>" +
-    "Sila benarkan akses kamera apabila diminta."
+    "📷 Meminta akses kamera...<br>" +
+    "Sila tekan <strong>Allow</strong> jika diminta."
   );
-
 
   try {
 
-
-    /*
-      Kita uji permission kamera dahulu.
-
-      Ini juga memastikan browser benar-benar
-      boleh mengakses kamera sebelum scanner dimulakan.
-    */
-
-    const stream =
+    // Penting untuk iPhone/iPad:
+    // minta permission hanya selepas pengguna menekan butang.
+    const permissionStream =
       await navigator.mediaDevices.getUserMedia({
         video: {
-          facingMode: {
-            ideal: "environment"
-          }
+          facingMode: { ideal: "environment" }
         },
         audio: false
       });
 
-
-    /*
-      Tutup stream ujian.
-      html5-qrcode akan membuka stream sendiri.
-    */
-
-    stream
-      .getTracks()
-      .forEach(
-        function(track) {
-
-          track.stop();
-
-        }
-      );
-
+    permissionStream.getTracks().forEach(function(track) {
+      track.stop();
+    });
 
   } catch (error) {
 
+    console.error("Camera permission error:", error);
 
-    console.error(
-      "Camera permission error:",
-      error
-    );
+    let message = "❌ Kamera tidak dapat dibuka.";
 
-
-    let message =
-      "❌ Kamera tidak dapat dibuka.";
-
-
-    if (
-      error &&
-      error.name ===
-      "NotAllowedError"
-    ) {
-
+    if (error && error.name === "NotAllowedError") {
       message +=
         "<br><br>" +
-        "Sila tekan <strong>Allow</strong> " +
-        "apabila browser meminta akses kamera.";
-
-    }
-
-
-    else if (
-      error &&
-      error.name ===
-      "NotFoundError"
-    ) {
-
+        "Akses kamera ditolak. Sila benarkan kamera untuk Safari dalam Settings iPhone.";
+    } else if (error && error.name === "NotFoundError") {
+      message += "<br><br>Kamera tidak ditemui pada peranti.";
+    } else if (error && error.name === "NotReadableError") {
+      message += "<br><br>Kamera sedang digunakan oleh aplikasi lain.";
+    } else if (error && error.name === "SecurityError") {
+      message += "<br><br>Browser menyekat akses kamera. Pastikan laman dibuka melalui HTTPS.";
+    } else {
       message +=
-        "<br><br>" +
-        "Kamera tidak ditemui pada peranti.";
-
-    }
-
-
-    else if (
-      error &&
-      error.name ===
-      "NotReadableError"
-    ) {
-
-      message +=
-        "<br><br>" +
-        "Kamera sedang digunakan oleh aplikasi lain.";
-
-    }
-
-
-    else {
-
-      message +=
-        "<br><br>" +
-        "Ralat: " +
+        "<br><br>Ralat: " +
         escapeHtml(
-          error &&
-          error.message
+          error && error.message
             ? error.message
             : "Tidak diketahui"
         );
-
     }
 
+    showStatus("error", message);
 
-    showStatus(
-      "error",
-      message
-    );
-
+    if (startCameraButton) {
+      startCameraButton.disabled = false;
+      startCameraButton.innerHTML = "📷 CUBA BUKA KAMERA SEMULA";
+    }
 
     return;
-
   }
-
 
   // ====================================================
   // CREATE SCANNER
   // ====================================================
 
-  html5QrCode =
-    new Html5Qrcode(
-      "reader"
-    );
-
-
-  const config = {
-
-    fps: 10,
-
-    qrbox: function(
-      width,
-      height
-    ) {
-
-      const size =
-        Math.min(
-          Math.floor(
-            width * 0.75
-          ),
-          280
-        );
-
-
-      return {
-        width: size,
-        height: size
-      };
-
-    },
-
-    aspectRatio: 1.0,
-
-    rememberLastUsedCamera: true
-
-  };
-
-
   try {
 
-    await html5QrCode.start(
+    if (html5QrCode) {
+      try {
+        await html5QrCode.clear();
+      } catch (e) {}
+    }
 
-      {
-        facingMode:
-          "environment"
+    document.getElementById("reader").innerHTML = "";
+
+    html5QrCode = new Html5Qrcode("reader");
+
+    const config = {
+      fps: 10,
+      qrbox: function(width, height) {
+        const size = Math.min(
+          Math.floor(width * 0.75),
+          280
+        );
+        return {
+          width: size,
+          height: size
+        };
       },
+      aspectRatio: 1.0,
+      rememberLastUsedCamera: true
+    };
 
+    await html5QrCode.start(
+      { facingMode: "environment" },
       config,
-
       onScanSuccess,
-
       onScanFailure
-
     );
 
+    scannerRunning = true;
 
-    scannerRunning =
-      true;
-
+    if (startCameraButton) {
+      startCameraButton.style.display = "none";
+    }
 
     showStatus(
       "info",
@@ -1406,31 +1326,26 @@ async function startScanner() {
       "Arahkan kamera kepada QR Code peserta."
     );
 
-
   } catch (error) {
 
+    console.error("Scanner start error:", error);
 
-    console.error(
-      "Scanner start error:",
-      error
-    );
+    scannerRunning = false;
 
-
-    scannerRunning =
-      false;
-
+    if (startCameraButton) {
+      startCameraButton.disabled = false;
+      startCameraButton.innerHTML = "📷 CUBA BUKA KAMERA SEMULA";
+    }
 
     showStatus(
       "error",
       "❌ Scanner tidak dapat dimulakan.<br><br>" +
       escapeHtml(
-        error &&
-        error.message
+        error && error.message
           ? error.message
           : "Ralat tidak diketahui."
       )
     );
-
   }
 
 }
@@ -2483,11 +2398,9 @@ window.addEventListener(
       }
 
       showStatus(
-        "info",
-        "✅ Sambungan sistem berjaya.<br>📷 Menyediakan kamera..."
+        "success",
+        "✅ Sesi sah.<br>Tekan butang <strong>MULAKAN KAMERA</strong> untuk memulakan scanner."
       );
-
-      startScanner();
     });
   }
 );

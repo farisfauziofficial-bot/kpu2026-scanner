@@ -14,9 +14,13 @@
   </title>
 
 
-  <!-- ==================================================
-       QR SCANNER LIBRARY
-  ================================================== -->
+  <!--
+    LIBRARY QR SCANNER
+
+    Kita gunakan html5-qrcode.
+    Kamera dibuka pada domain GitHub Pages,
+    bukan pada Google Apps Script.
+  -->
 
   <script src="https://unpkg.com/html5-qrcode"></script>
 
@@ -52,7 +56,8 @@
           #0f766e
         );
 
-      padding: 18px;
+      padding:
+        18px;
 
     }
 
@@ -63,7 +68,8 @@
 
       max-width: 520px;
 
-      margin: 0 auto;
+      margin:
+        0 auto;
 
     }
 
@@ -160,7 +166,7 @@
 
 
     /* ==================================================
-       STAFF
+       USER
     ================================================== */
 
     .staff-box {
@@ -776,6 +782,20 @@
 // CONFIGURATION
 // ======================================================
 
+/*
+  URL Apps Script akan dihantar oleh CheckIn.html
+  melalui parameter "webApp".
+
+  Contoh:
+
+  scanner URL:
+  https://username.github.io/kpu2026-scanner/
+  ?webApp=https://script.google.com/...
+  &token=XXXX
+
+*/
+
+
 let WEB_APP_URL =
   "";
 
@@ -937,14 +957,12 @@ function readParameters() {
           window.location.hash.substring(1)
         );
 
-
       WEB_APP_URL =
         hashParams.get("systemUrl") ||
         hashParams.get("webAppUrl") ||
         hashParams.get("webApp") ||
         hashParams.get("url") ||
         "";
-
 
       if (!SESSION_TOKEN) {
 
@@ -973,6 +991,10 @@ function readParameters() {
     STAFF_NAME;
 
 
+  /*
+    Simpan session secara tempatan.
+  */
+
   if (SESSION_TOKEN) {
 
     sessionStorage.setItem(
@@ -992,6 +1014,11 @@ function readParameters() {
 
   }
 
+
+  /*
+    Jika parameter tiada,
+    cuba ambil daripada sessionStorage.
+  */
 
   if (!WEB_APP_URL) {
 
@@ -1055,6 +1082,64 @@ function validateParameters() {
 
 
 // ======================================================
+// TEST SAMBUNGAN KE SERVER
+// ======================================================
+
+function pingServer() {
+
+  if (!WEB_APP_URL) {
+    return Promise.resolve(false);
+  }
+
+  return new Promise(function(resolve) {
+
+    const callbackName =
+      "kpuPingCallback_" + Date.now();
+
+    let script = null;
+    let finished = false;
+
+    function finish(ok) {
+      if (finished) return;
+      finished = true;
+
+      if (script && script.parentNode) {
+        script.parentNode.removeChild(script);
+      }
+
+      try {
+        delete window[callbackName];
+      } catch (e) {}
+
+      resolve(ok);
+    }
+
+    window[callbackName] = function(response) {
+      console.log("Ping response:", response);
+      finish(!!(response && response.success === true));
+    };
+
+    const url =
+      WEB_APP_URL +
+      (WEB_APP_URL.indexOf("?") >= 0 ? "&" : "?") +
+      "api=ping" +
+      "&callback=" +
+      encodeURIComponent(callbackName);
+
+    script = document.createElement("script");
+    script.src = url;
+    script.async = true;
+    script.onerror = function() { finish(false); };
+    document.body.appendChild(script);
+
+    window.setTimeout(function() {
+      finish(false);
+    }, 10000);
+  });
+}
+
+
+// ======================================================
 // START CAMERA
 // ======================================================
 
@@ -1073,6 +1158,10 @@ async function startScanner() {
 
   }
 
+
+  /*
+    Pastikan browser menyokong kamera.
+  */
 
   if (
     !navigator.mediaDevices ||
@@ -1099,6 +1188,14 @@ async function startScanner() {
 
   try {
 
+
+    /*
+      Kita uji permission kamera dahulu.
+
+      Ini juga memastikan browser benar-benar
+      boleh mengakses kamera sebelum scanner dimulakan.
+    */
+
     const stream =
       await navigator.mediaDevices.getUserMedia({
         video: {
@@ -1109,6 +1206,11 @@ async function startScanner() {
         audio: false
       });
 
+
+    /*
+      Tutup stream ujian.
+      html5-qrcode akan membuka stream sendiri.
+    */
 
     stream
       .getTracks()
@@ -1122,6 +1224,7 @@ async function startScanner() {
 
 
   } catch (error) {
+
 
     console.error(
       "Camera permission error:",
@@ -1272,6 +1375,7 @@ async function startScanner() {
 
   } catch (error) {
 
+
     console.error(
       "Scanner start error:",
       error
@@ -1334,6 +1438,19 @@ async function onScanSuccess(
   );
 
 
+  /*
+    Untuk versi ini kita gunakan JSONP.
+
+    Sebab scanner berada di GitHub Pages
+    manakala backend berada di Google Apps Script.
+
+    Browser tidak membenarkan fetch biasa
+    jika server tidak menyediakan CORS.
+
+    JSONP menggunakan <script> dan tidak
+    memerlukan CORS.
+  */
+
   verifyQRCodeJSONP(
     decodedText
   );
@@ -1349,9 +1466,11 @@ function onScanFailure(
   errorMessage
 ) {
 
-  // Sengaja dikosongkan.
-  // html5-qrcode memanggil fungsi ini
-  // berkali-kali ketika mencari QR.
+  /*
+    Jangan paparkan setiap kegagalan scan.
+    html5-qrcode akan memanggil fungsi ini
+    berkali-kali ketika kamera sedang mencari QR.
+  */
 
 }
 
@@ -1360,86 +1479,31 @@ function onScanFailure(
 // NORMALIZE QR TEXT
 // ======================================================
 
-function normalizeQRText(
-  qrText
-) {
+function normalizeQRText(qrText) {
 
-  const text =
-    String(
-      qrText == null
-        ? ""
-        : qrText
-    ).trim();
-
+  const text = String(qrText == null ? "" : qrText).trim();
 
   if (!text) {
-
     return "";
-
   }
 
-
-  /*
-    QR daripada email KPU menggunakan JSON:
-
-    {
-      "id":"KPU2026-0001",
-      "name":"Nama Peserta",
-      "ic":"010101030001"
-    }
-  */
-
+  // QR sebenar email KPU menggunakan JSON:
+  // {"id":"KPU2026-0001","name":"...","ic":"..."}
   try {
+    const data = JSON.parse(text);
 
-    const data =
-      JSON.parse(
-        text
-      );
-
-
-    if (
-      data &&
-      data.id
-    ) {
-
+    if (data && data.id) {
       return JSON.stringify({
-
-        id:
-          String(
-            data.id
-          ).trim(),
-
-        name:
-          data.name
-            ? String(
-                data.name
-              ).trim()
-            : "",
-
-        ic:
-          data.ic
-            ? String(
-                data.ic
-              ).replace(
-                /\D/g,
-                ""
-              )
-            : ""
-
+        id: String(data.id).trim(),
+        name: data.name ? String(data.name).trim() : "",
+        ic: data.ic ? String(data.ic).replace(/\D/g, "") : ""
       });
-
     }
-
-  } catch (error) {
-
-    // Bukan JSON.
-    // Teruskan sebagai teks biasa.
-
+  } catch (e) {
+    // Bukan JSON; teruskan sebagai teks biasa.
   }
-
 
   return text;
-
 }
 
 
@@ -1468,9 +1532,7 @@ function verifyQRCodeJSONP(
 
 
   const normalizedQR =
-    normalizeQRText(
-      qrText
-    );
+    normalizeQRText(qrText);
 
 
   /*
@@ -1482,12 +1544,8 @@ function verifyQRCodeJSONP(
     Date.now();
 
 
-  let script =
-    null;
-
-
   /*
-    Callback global.
+    Fungsi callback global.
   */
 
   window[callbackName] =
@@ -1515,7 +1573,10 @@ function verifyQRCodeJSONP(
 
 
   /*
-    Bina URL API.
+    Bina URL.
+
+    Endpoint ini akan kita sambungkan
+    kepada Code.gs.
   */
 
   const url =
@@ -1540,7 +1601,7 @@ function verifyQRCodeJSONP(
     );
 
 
-  script =
+  const script =
     document.createElement(
       "script"
     );
@@ -1582,30 +1643,17 @@ function verifyQRCodeJSONP(
       script
     );
 
-
-  /*
-    Timeout 15 saat.
-  */
-
   window.setTimeout(
     function() {
 
-      if (
-        typeof window[
-          callbackName
-        ] === "function"
-      ) {
+      if (typeof window[callbackName] === "function") {
 
         showStatus(
           "error",
-          "❌ Sistem utama tidak memberi respons.<br>" +
-          "Sila cuba scan semula."
+          "❌ Sistem utama tidak memberi respons.<br>Sila cuba scan semula."
         );
 
-
-        processing =
-          false;
-
+        processing = false;
 
         cleanupJSONP(
           script,
@@ -1619,6 +1667,7 @@ function verifyQRCodeJSONP(
   );
 
 }
+
 
 
 // ======================================================
@@ -1712,7 +1761,8 @@ function handleVerifyResponse(
 
 
   /*
-    QR sah.
+    Jika QR sah,
+    kita teruskan kepada check-in.
   */
 
   const participant =
@@ -1872,43 +1922,8 @@ function processCheckInJSONP(
       script
     );
 
-
-  /*
-    Timeout 15 saat.
-  */
-
-  window.setTimeout(
-    function() {
-
-      if (
-        typeof window[
-          callbackName
-        ] === "function"
-      ) {
-
-        showStatus(
-          "error",
-          "❌ Sistem utama tidak memberi respons.<br>" +
-          "Sila cuba scan semula."
-        );
-
-
-        processing =
-          false;
-
-
-        cleanupJSONP(
-          script,
-          callbackName
-        );
-
-      }
-
-    },
-    15000
-  );
-
 }
+
 
 
 // ======================================================
@@ -1949,9 +1964,7 @@ function handleCheckInResponse(
   if (
     response.alreadyCheckedIn === true ||
     response.status ===
-      "ALREADY_CHECKED_IN" ||
-    response.status ===
-      "ALREADY"
+      "ALREADY_CHECKED_IN"
   ) {
 
     showAlreadyCheckedIn(
@@ -1970,32 +1983,10 @@ function handleCheckInResponse(
   */
 
   if (
-    response.success === true &&
-    (
-      response.status ===
-        "SUCCESS" ||
-      response.status ===
-        "CHECKED_IN" ||
-      response.status ===
-        "OK" ||
-      !response.status
-    )
-  ) {
-
-    showSuccess(
-      response,
-      participant
-    );
-
-
-    return;
-
-  }
-
-
-  if (
-    response.success === true &&
-    response.valid === true
+    response.success === true ||
+    response.valid === true ||
+    response.status ===
+      "SUCCESS"
   ) {
 
     showSuccess(
@@ -2050,14 +2041,11 @@ function showInvalidResult(
 
 
   resultContent.innerHTML =
-
     "<div style='text-align:center;color:#6b7280;'>" +
-
-      escapeHtml(
-        response.message ||
-        "QR Code tidak dikenali oleh sistem."
-      ) +
-
+    escapeHtml(
+      response.message ||
+      "QR Code tidak dikenali oleh sistem."
+    ) +
     "</div>";
 
 
@@ -2353,6 +2341,10 @@ async function scanAgain() {
   );
 
 
+  /*
+    Buang scanner lama.
+  */
+
   try {
 
     if (html5QrCode) {
@@ -2367,6 +2359,10 @@ async function scanAgain() {
   html5QrCode =
     null;
 
+
+  /*
+    Bersihkan container.
+  */
 
   document
     .getElementById(
@@ -2386,6 +2382,10 @@ async function scanAgain() {
 // ======================================================
 
 function goBack() {
+
+  /*
+    Kita kembali ke halaman Apps Script.
+  */
 
   if (!WEB_APP_URL) {
 
@@ -2428,25 +2428,33 @@ window.addEventListener(
 
     readParameters();
 
-
-    if (
-      !validateParameters()
-    ) {
-
+    if (!validateParameters()) {
       return;
-
     }
 
-
-    setTimeout(
-      function() {
-
-        startScanner();
-
-      },
-      500
+    showStatus(
+      "info",
+      "⏳ Menguji sambungan sistem..."
     );
 
+    pingServer().then(function(ok) {
+
+      if (!ok) {
+        showStatus(
+          "error",
+          "❌ Tidak dapat menghubungi sistem utama.<br><br>" +
+          "Pastikan deployment Apps Script telah dikemaskini dan akses Web App dibenarkan."
+        );
+        return;
+      }
+
+      showStatus(
+        "info",
+        "✅ Sambungan sistem berjaya.<br>📷 Menyediakan kamera..."
+      );
+
+      startScanner();
+    });
   }
 );
 

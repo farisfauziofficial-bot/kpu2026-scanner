@@ -941,62 +941,83 @@ function readParameters() {
     "";
 
 
+  /*
+    TOKEN SESSION
+
+    Keutamaan:
+    1. Hash #token=...
+    2. Query ?token=...
+    3. SessionStorage
+
+    Token dihantar melalui HASH oleh CheckIn.html
+    supaya tidak bergantung kepada query parameter.
+  */
+
   SESSION_TOKEN =
-    params.get(
-      "token"
-    ) ||
     "";
 
 
-  // Baca HASH secara berasingan.
-  // Token sengaja dihantar melalui hash supaya tidak muncul
-  // sebagai query parameter server. Jangan hanya baca hash
-  // apabila WEB_APP_URL tiada kerana URL scanner memang
-  // menghantar WEB_APP_URL melalui query dan token melalui hash.
   if (window.location.hash) {
 
     try {
 
+      const rawHash =
+        window.location.hash.substring(1);
+
+
       const hashParams =
         new URLSearchParams(
-          window.location.hash.substring(1)
+          rawHash
         );
 
-      if (!WEB_APP_URL) {
 
-        WEB_APP_URL =
-          hashParams.get("systemUrl") ||
-          hashParams.get("webAppUrl") ||
-          hashParams.get("webApp") ||
-          hashParams.get("url") ||
-          "";
+      SESSION_TOKEN =
+        hashParams.get("token") ||
+        "";
 
-      }
 
-      if (!SESSION_TOKEN) {
+      /*
+        Sokongan tambahan jika hash datang dalam bentuk:
+        #TOKEN
+      */
+
+      if (!SESSION_TOKEN && rawHash && !rawHash.includes("=")) {
 
         SESSION_TOKEN =
-          hashParams.get("token") ||
-          "";
+          decodeURIComponent(rawHash);
 
       }
 
-    } catch (e) {
+    }
 
-      console.error("Gagal membaca URL hash:", e);
+    catch (e) {
+
+      console.error(
+        "Gagal membaca token hash:",
+        e
+      );
 
     }
 
   }
 
 
+  /*
+    Fallback kepada query parameter untuk versi lama.
+  */
+
+  if (!SESSION_TOKEN) {
+
+    SESSION_TOKEN =
+      params.get("token") ||
+      "";
+
+  }
+
+
   STAFF_NAME =
-    params.get(
-      "name"
-    ) ||
-    sessionStorage.getItem(
-      "KPU_USER_NAME"
-    ) ||
+    params.get("name") ||
+    sessionStorage.getItem("KPU_USER_NAME") ||
     "Petugas";
 
 
